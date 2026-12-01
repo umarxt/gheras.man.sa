@@ -160,10 +160,11 @@
         const cur = (a && a.c) || [];
         let opts = (it.options || []).map((o, i) => ({ o, i }));
         if (it.shuffle) opts = shuffle(opts, ctx.seed + n);
-        // شكل رمز الخيار: حروف (الأصل)، أو أيقونة لكل خيار، أو بلا رمز
+        // شكل رمز الخيار: نقطة تضيء عند الاختيار (الأصل)، أو حروف، أو أيقونة لكل خيار، أو بلا رمز
         const badge = (ic, k) => it.optStyle === "none" ? ""
           : it.optStyle === "icons" ? `<span class="opt-letter has-icon">${icon(ic || it.optIcon || "star", 20)}</span>`
-          : `<span class="opt-letter">${multi ? icon("check", 18) : letter(k)}</span>`;
+          : it.optStyle === "letters" ? `<span class="opt-letter">${multi ? icon("check", 18) : letter(k)}</span>`
+          : multi ? `<span class="opt-letter">${icon("check", 18)}</span>` : `<span class="opt-letter dot"><i></i></span>`;
         const cls = `opt ${multi ? "multi" : ""} ${it.optStyle === "none" ? "no-badge" : ""}`;
         const rows = opts.map(({ o }, k) => {
           const on = cur.includes(o.label);

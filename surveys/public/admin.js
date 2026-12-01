@@ -660,7 +660,8 @@
     if (T.branch) items.push({ id: "branch", label: multi ? "الانتقال إلى قسم حسب الإجابة" : "الانتقال حسب الإجابة (أضف قسما أولا)", check: true, on: !!it.branch, fn: () => { if (!multi) return toast("أضف قسما ثانيا أولا من شريط الإضافة"); it.branch = !it.branch; markDirty(); renderQuestions(); } });
     if (T.choice && it.type !== "dropdown") {
       const setStyle = (v) => () => { if (v) it.optStyle = v; else delete it.optStyle; markDirty(); renderQuestions(); };
-      items.push({ id: "st-letters", label: "الخيارات بالحروف", check: true, on: !it.optStyle, fn: setStyle("") });
+      items.push({ id: "st-dot", label: "الخيارات بنقطة", check: true, on: !it.optStyle, fn: setStyle("") });
+      items.push({ id: "st-letters", label: "الخيارات بالحروف", check: true, on: it.optStyle === "letters", fn: setStyle("letters") });
       items.push({ id: "st-icons", label: "الخيارات بالأيقونات", check: true, on: it.optStyle === "icons", fn: setStyle("icons") });
       items.push({ id: "st-none", label: "الخيارات بلا رموز", check: true, on: it.optStyle === "none", fn: setStyle("none") });
     }

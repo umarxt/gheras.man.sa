@@ -75,6 +75,11 @@
 .opt.multi .opt-letter { border-radius: 11px; }
 .opt.multi .opt-letter .ic { opacity: 0; transform: scale(.6); transition: opacity .2s, transform .25s var(--ease-out); stroke-width: 2.4; }
 .opt.multi.checked .opt-letter .ic { opacity: 1; transform: none; }
+/* نقطة الخيار: تضيء عند الاختيار */
+.opt-letter.dot { width: 30px; height: 30px; }
+.opt-letter.dot i { width: 10px; height: 10px; border-radius: 50%; background: var(--line); transition: background-color .3s var(--ease), transform .35s var(--ease-out), box-shadow .35s; }
+.opt:hover .opt-letter.dot i { background: var(--muted); }
+.opt.checked .opt-letter.dot i { background: #FFFFFF; transform: scale(1.15); box-shadow: 0 0 0 4px rgba(255, 255, 255, .25), 0 0 12px rgba(255, 255, 255, .7); }
 /* أيقونات الخيارات */
 .opt-letter.has-icon .ic, .opt.multi .opt-letter.has-icon .ic { opacity: 1; transform: none; stroke-width: 1.9; }
 .opt.multi .opt-letter.has-icon { border-radius: 50%; }
