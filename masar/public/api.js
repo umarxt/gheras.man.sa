@@ -47,9 +47,8 @@
     const d = db(), find = (id) => d.items.find((i) => i.id === id);
     const now = () => new Date().toISOString();
     if (!d.sups) d.sups = [
-      { name: "المدير العام", code: "1000", email: "", active: true, role: "admin" },
-      { name: "أ. محمد", code: "1198", email: "", active: true, role: "sup" },
-      { name: "أ. خالد", code: "1996", email: "", active: true, role: "sup" }
+      { name: "المدير العام", code: "1996", email: "", active: true, role: "admin" },
+      { name: "أ. محمد", code: "1198", email: "", active: true, role: "sup" }
     ];
     if (!d.status) d.status = { paused: false, message: "انتظروا إعلان البرنامج القادم", by: "", at: "" };
     switch (action) {

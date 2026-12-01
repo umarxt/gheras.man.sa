@@ -46,7 +46,7 @@
     },
     onEnter: (code) => enter(code)
   });
-  if (A.PREVIEW) $("#gateSub").textContent = "وضع المعاينة — المدير العام: 1000، والمشرفون: 1198 و 1996";
+  if (A.PREVIEW) $("#gateSub").textContent = "وضع المعاينة — المدير العام: 1996، والمشرف: 1198";
 
   function enter(code) {
     st.code = code; ss.set(code);

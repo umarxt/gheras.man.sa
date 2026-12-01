@@ -37,6 +37,8 @@ const HEADERS = ['المعرف', 'وقت الوصول', 'السؤال', 'الن�
 const COL = { id: 1, created: 2, q: 3, type: 4, status: 5, a: 6, by: 7, answered: 8, ticket: 9, original: 10 };
 const SUP_HEADERS = ['الاسم', 'الرمز', 'البريد (اختياري)', 'فعال', 'الصلاحية'];
 const ROLE = { SUP: 'مشرف', ADMIN: 'مدير عام' };
+// رمز المدير العام: إن لم يوجد مدير عام فعال في ورقة «المشرفون» يصير صاحب هذا الرمز مديرا عاما تلقائيا
+const ADMIN_CODE = '1996';
 const T = { PUBLIC: 'عام', PRIVATE: 'خاص' };
 const S = { NEW: 'جديد', PUBLIC: 'منشور', PRIVATE: 'رد خاص', DELETED: 'محذوف' };
 const PUBLISHED_CACHE = 'published-v2';
@@ -112,7 +114,7 @@ function ensureSupervisors(ss) {
   sh.getRange('B:B').setNumberFormat('@'); // الرمز نص حتى لا تضيع الأصفار في أوله
   sh.getRange(2, 4, 200, 1).insertCheckboxes();
   // حسابان للبداية: غيّر الأسماء والرموز، وأضف صفا لكل مقدم حقيبة
-  sh.getRange(2, 1, 2, 5).setValues([['المشرف ١', '1198', '', true, ROLE.SUP], ['المشرف ٢', '1996', '', true, ROLE.SUP]]);
+  sh.getRange(2, 1, 2, 5).setValues([['المشرف ١', '1198', '', true, ROLE.SUP], ['المدير العام', ADMIN_CODE, '', true, ROLE.ADMIN]]);
   roleRule(sh);
   return sh;
 }
@@ -130,7 +132,7 @@ function salt() {
 
 // ===================== نقاط الاستقبال =====================
 function doGet() {
-  return json({ ok: true, service: 'masar-questions', version: 4 });
+  return json({ ok: true, service: 'masar-questions', version: 5 });
 }
 
 function doPost(e) {
@@ -173,10 +175,27 @@ function supervisors() {
   const hit = cache.get(SUP_CACHE);
   if (hit) return JSON.parse(hit);
   const sh = ensureSupervisors(SpreadsheetApp.getActiveSpreadsheet());
+  ensureAdmin(sh);
   const last = sh.getLastRow();
   const list = supRows(sh).filter(s => s.name && s.code && s.active);
   cache.put(SUP_CACHE, JSON.stringify(list), 60);
   return list;
+}
+
+// يضمن وجود مدير عام فعال: إن لم يوجد، يصير صاحب ADMIN_CODE مديرا عاما (ويضاف صفه إن لم يكن موجودا)
+function ensureAdmin(sh) {
+  const rows = supRows(sh);
+  if (rows.some(x => x.role === 'admin' && x.active)) return;
+  const own = rows.find(x => x.code === ADMIN_CODE);
+  if (own) {
+    sh.getRange(own.row, 4).setValue(true);
+    sh.getRange(own.row, 5).setValue(ROLE.ADMIN);
+  } else {
+    const row = rows.reduce((m, x) => Math.max(m, x.row), 1) + 1;
+    sh.getRange(row, 2).setNumberFormat('@');
+    sh.getRange(row, 1, 1, 5).setValues([['المدير العام', ADMIN_CODE, '', true, ROLE.ADMIN]]);
+  }
+  SpreadsheetApp.flush();
 }
 
 // كل صفوف ورقة «المشرفون» (الفعال وغير الفعال) مع رقم الصف
