@@ -32,10 +32,14 @@ function request(method, url, body, ms) {
 }
 // Apps Script يرد على POST بتحويل 302 إلى رابط فيه النتيجة يقرأ بـ GET
 async function postFollow(url, body, ms) {
-  const deadline = Date.now() + ms;
-  let r = await request("POST", url, body, ms);
+  const t0 = Date.now(), deadline = t0 + ms;
+  const step = async (label, fn) => {
+    try { return await fn(); } catch (e) { throw new Error(label + " failed after " + (Date.now() - t0) + "ms: " + (e && (e.code || e.message) || e)); }
+  };
+  let r = await step("POST " + new URL(url).host, () => request("POST", url, body, ms));
   for (let hops = 0; r.status >= 300 && r.status < 400 && r.location && hops < 3; hops++) {
-    r = await request("GET", new URL(r.location, url).toString(), null, Math.max(1000, deadline - Date.now()));
+    const next = new URL(r.location, url);
+    r = await step("GET " + next.host + " (redirect)", () => request("GET", next.toString(), null, Math.max(1000, deadline - Date.now())));
   }
   return r;
 }
@@ -61,8 +65,9 @@ async function gas(payload) {
       console.log(`gas ${payload.action} ok in ${Date.now() - t0}ms (try ${i})`);
       return out;
     } catch (e) {
-      console.error(`gas ${payload.action} failed in ${Date.now() - t0}ms (try ${i}):`, e && (e.cause || e.message || e));
-      if (i >= tries) throw new UserError("The platform server did not answer in time (" + payload.action + "). Try again.");
+      const why = (e && e.message) || String(e);
+      console.error(`gas ${payload.action} failed (try ${i}): ${why}`);
+      if (i >= tries) throw new UserError("The platform server did not answer (" + payload.action + "): " + why + ". Try again.");
     }
   }
 }
