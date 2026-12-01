@@ -9,6 +9,7 @@
   const TYPES = S.TYPES;
   const TOKEN_KEY = "gheras-surveys-token";
   const SPACE_KEY = "gheras-surveys-space";
+  const LIST_KEY = "gheras-surveys-list:";   // آخر قائمة استبانات لكل واجهة، تظهر فورا ثم تتحدث من الخادم
   // الواجهات الثلاث في البوابة
   const SPACES = {
     admin: { name: "الإدارة", kicker: "الإدارة", title: "النماذج الرسمية", sub: "قوالب الإدارة المعتمدة بهوية الجمعية، مثل طلب انضمام الفرق التطوعية",
@@ -77,7 +78,7 @@
     if (cur) flushSave();
     token = ""; user = null; cur = null;
     $("#accessCode").value = "";
-    K.storage((ls) => ls.removeItem(TOKEN_KEY));
+    K.storage((ls) => { ls.removeItem(TOKEN_KEY); Object.keys(ls).filter((k) => k.startsWith(LIST_KEY)).forEach((k) => ls.removeItem(k)); });
     show("gate");
     if (expired) $("#gateMsg").textContent = "انتهت الجلسة، ادخل مرة أخرى";
     setTimeout(() => $("#accessCode").focus({ preventScroll: true }), 200);
@@ -138,9 +139,25 @@
         <div class="card soon-card"><span class="chip">${icon("clock", 14)} قيد التخطيط</span><p class="hint">أخبرنا بما تريده في هذه الواجهة: الإعلان، والتسجيل، والمقاعد، ورابط كل برنامج باسمه.</p></div></div>`;
       return;
     }
-    if (!host.querySelector(".list-view")) host.innerHTML = `<div class="wrap list-view step"><div class="empty">${icon("refresh", 30)}<p>جار التحميل…</p></div></div>`;
-    await loadList();
-    if (location.hash.startsWith("#/s/")) return;
+    // ترسم الصفحة فورا: القوالب لا تحتاج الخادم، والقائمة من آخر نسخة محفوظة إن وجدت، ثم تتحدث
+    const cacheKey = LIST_KEY + (user ? user.name : "") + ":" + space, mySpace = space;
+    const cached = K.storage((ls) => JSON.parse(ls.getItem(cacheKey) || "null"));
+    const hasCache = Array.isArray(cached);
+    surveys = hasCache ? cached : [];
+    drawList(SP, hasCache);
+    const ok = await loadList();
+    if (location.hash.startsWith("#/s/") || space !== mySpace || !$("#sGrid")) return;
+    if (ok) K.storage((ls) => ls.setItem(cacheKey, JSON.stringify(surveys)));
+    else if (!hasCache) { $("#sGrid").innerHTML = `<div class="card empty">${icon("refresh", 34)}<p>تعذر تحميل الاستبانات</p><button class="btn btn-soft btn-sm" type="button" data-act="reloadList">إعادة المحاولة</button></div>`; return; }
+    paintCount();
+    renderGrid();
+  }
+  function paintCount() {
+    const el = $("#listCount");
+    if (el) { el.textContent = surveys.length ? toAr(surveys.length) : ""; el.hidden = !surveys.length; }
+  }
+  function drawList(SP, ready) {
+    const host = $("#screenApp");
     const T = window.GSurveyTemplates || [];
     host.innerHTML = `<div class="wrap list-view step">
       <div class="step-hero">
@@ -149,7 +166,7 @@
           <h1>${SP.h1}</h1>
           <p class="lead">${SP.lead}</p>
         </div>
-        ${surveys.length ? `<div class="axis-num" aria-hidden="true">${toAr(surveys.length)}</div>` : ""}
+        <div class="axis-num" id="listCount" aria-hidden="true" ${surveys.length ? "" : "hidden"}>${surveys.length ? toAr(surveys.length) : ""}</div>
       </div>
       <div class="band" aria-hidden="true"></div>
       ${space === "admin" ? `<div class="section-label"><h2>القوالب الرسمية</h2></div>
@@ -165,7 +182,8 @@
       </div>
       <div id="sGrid"></div>
     </div>`;
-    renderGrid();
+    if (ready) renderGrid();
+    else $("#sGrid").innerHTML = `<div class="card empty list-loading">${icon("refresh", 30)}<p>جار تحميل الاستبانات…</p></div>`;
   }
   function renderGrid() {
     const q = query.trim().toLowerCase();
@@ -1124,6 +1142,7 @@
     if (act) {
       const a = act.dataset.act;
       if (a === "logout") return logout();
+      if (a === "reloadList") return renderList();
     }
     const spm = t.closest("[data-spacemenu]");
     if (spm) {
