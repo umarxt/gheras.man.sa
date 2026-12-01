@@ -389,6 +389,7 @@
       </div>
       <nav class="addbar" aria-label="إضافة">
         <button class="icon-btn" type="button" data-add="radio" title="إضافة سؤال" aria-label="إضافة سؤال">${icon("plus", 24)}</button>
+        <button class="icon-btn" type="button" data-add="confirm" title="إضافة تأكيد" aria-label="إضافة تأكيد">${icon("box", 22)}</button>
         <button class="icon-btn" type="button" data-add="text" title="إضافة عنوان ووصف" aria-label="إضافة عنوان ووصف">${icon("text", 22)}</button>
         <button class="icon-btn" type="button" data-add="image" title="إضافة صورة" aria-label="إضافة صورة">${icon("image", 22)}</button>
         <button class="icon-btn" type="button" data-add="video" title="إضافة فيديو" aria-label="إضافة فيديو">${icon("video", 22)}</button>
@@ -451,12 +452,12 @@
         ? `<li class="opt-row key-row ${key.includes(o.label) ? "is-key" : ""}" data-keyopt="${i}" role="button" tabindex="0">${mark(i)}<span class="plain-in" style="border:0">${esc(o.label)}</span>${key.includes(o.label) ? icon("check", 18) : ""}</li>`
         : `<li class="opt-row">${mark(i, i)}<input class="plain-in" data-opt="${i}" value="${esc(o.label)}" aria-label="الخيار ${toAr(i + 1)}">
           ${it.branch && T.branch && multiSec ? `<span class="select-wrap"><select class="input select go-sel" data-go="${i}" aria-label="الانتقال بعد هذا الخيار">${secOptions(o.go || "", sec.id)}</select>${icon("caret", 14)}</span>` : ""}
-          ${it.options.length > 1 ? `<button class="icon-btn" type="button" data-rmopt="${i}" aria-label="حذف الخيار">${icon("close", 18)}</button>` : ""}</li>`).join("")}
+          ${it.options.length > 1 && !it.confirm ? `<button class="icon-btn" type="button" data-rmopt="${i}" aria-label="حذف الخيار">${icon("close", 18)}</button>` : ""}</li>`).join("")}
         ${it.other && !inKey ? `<li class="opt-row">${mark(it.options.length, "other")}<span class="plain-in" style="color:var(--muted);border:0">${S.OTHER}…</span>
           ${it.branch && T.branch && multiSec ? `<span class="select-wrap"><select class="input select go-sel" data-othergo aria-label="الانتقال بعد أخرى">${secOptions(it.otherGo || "", sec.id)}</select>${icon("caret", 14)}</span>` : ""}
           <button class="icon-btn" type="button" data-rmother aria-label="حذف خيار أخرى">${icon("close", 18)}</button></li>` : ""}
       </ul>
-      ${!inKey ? `<div class="add-opt">${mark(it.options.length + (it.other ? 1 : 0))}<button class="link-btn" type="button" data-addopt>إضافة خيار</button>${it.type !== "dropdown" && !it.other ? `<span>أو</span><button class="link-btn" type="button" data-addother>إضافة «أخرى»</button>` : ""}</div>` : ""}`;
+      ${!inKey && !it.confirm ? `<div class="add-opt">${mark(it.options.length + (it.other ? 1 : 0))}<button class="link-btn" type="button" data-addopt>إضافة خيار</button>${it.type !== "dropdown" && !it.other ? `<span>أو</span><button class="link-btn" type="button" data-addother>إضافة «أخرى»</button>` : ""}</div>` : ""}`;
     } else if (it.type === "short") body = `<span class="ghost-line">نص الإجابة القصيرة</span>`;
     else if (it.type === "paragraph") body = `<span class="ghost-line">نص الإجابة الطويلة</span>`;
     else if (it.type === "scale") {
@@ -573,13 +574,15 @@
   function addItem(type) {
     const s = cur.survey;
     if (type === "section") return addSection();
-    const it = S.newItem(type);
+    const confirm = type === "confirm";
+    const it = S.newItem(confirm ? "checkbox" : type);
+    if (confirm) { it.confirm = true; it.required = true; it.options = [{ label: "أؤكد أن " }]; }
     const loc = activeId && locate(activeId);
     if (loc) loc.sec.items.splice(loc.ii + 1, 0, it);
     else s.sections[s.sections.length - 1].items.push(it);
     activeId = it.id; keyMode = null;
     markDirty();
-    renderQuestions(`[data-item="${it.id}"] [data-f="title"]`);
+    renderQuestions(`[data-item="${it.id}"] ${confirm ? '[data-opt="0"]' : '[data-f="title"]'}`);
     const el = $(`[data-item="${it.id}"]`);
     if (el) el.scrollIntoView({ behavior: "smooth", block: "center" });
   }

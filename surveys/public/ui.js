@@ -143,6 +143,18 @@
     }
     if (!T.q) return "";
     const n = it.id;
+    // تأكيد: مربع واحد بعبارة يكتبها المصمم، والمجيب يؤشر عليه
+    if (it.type === "checkbox" && it.confirm) {
+      const label = ((it.options || [])[0] || {}).label || "أؤكد";
+      const on = !!(a && (a.c || []).includes(label));
+      return `<section class="q confirm-q" id="q_${n}" data-q="${n}">
+        ${it.title ? `<div class="q-head"><h3 class="q-text" id="t_${n}">${esc(it.title)}</h3></div>` : ""}
+        ${it.description ? `<p class="q-note">${esc(it.description)}</p>` : ""}
+        <div class="q-body"><label class="opt multi confirm ${on ? "checked" : ""}">
+          <input type="checkbox" name="c_${n}" value="${esc(label)}" data-c="${n}" ${on ? "checked" : ""}>
+          <span class="opt-letter">${icon("check", 18)}</span><span class="opt-text">${esc(label)}${it.required ? '<span class="req" aria-label="مطلوب">*</span>' : ""}</span></label></div>
+        <p class="q-err" id="e_${n}" role="alert"></p></section>`;
+    }
     let body = "";
     switch (it.type) {
       case "short": {
@@ -164,7 +176,7 @@
         const badge = (ic, k) => it.optStyle === "none" ? ""
           : it.optStyle === "icons" ? `<span class="opt-letter has-icon">${icon(ic || it.optIcon || "star", 20)}</span>`
           : it.optStyle === "letters" ? `<span class="opt-letter">${multi ? icon("check", 18) : letter(k)}</span>`
-          : multi ? `<span class="opt-letter">${icon("check", 18)}</span>` : `<span class="opt-letter dot"><i></i></span>`;
+          : multi ? `<span class="opt-letter">${icon("check", 18)}</span>` : `<span class="opt-letter dot"><svg class="ring" viewBox="0 0 30 30" aria-hidden="true"><circle cx="15" cy="15" r="13.5"/></svg><i></i></span>`;
         const cls = `opt ${multi ? "multi" : ""} ${it.optStyle === "none" ? "no-badge" : ""}`;
         const rows = opts.map(({ o }, k) => {
           const on = cur.includes(o.label);

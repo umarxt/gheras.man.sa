@@ -239,7 +239,7 @@
       <div class="step-body">
         ${emailCard}
         ${list.map((it) => {
-          const h = U.itemHTML(it, st.answers[it.id], { num: S.isQ(it) && numbered ? ++num : 0, seed: st.seed, points, files: files[it.id] || [], uploaded: uploadedOf(it) });
+          const h = U.itemHTML(it, st.answers[it.id], { num: S.isQ(it) && numbered && !it.confirm ? ++num : 0, seed: st.seed, points, files: files[it.id] || [], uploaded: uploadedOf(it) });
           if (!it.showIf || !it.showIf.item) return h;
           const on = S.visible(it, st.answers);
           return `<div class="cond ${on ? "" : "off"}" data-cond="${it.id}" ${on ? "" : "inert"}>${h}</div>`;
