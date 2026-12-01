@@ -12,6 +12,8 @@
  * ولا هوية الزائر، والموقع يرسل بلا ملفات تعريف. رمز المتابعة عشوائي ولا يحفظ نصه،
  * بل بصمته فقط، فحتى من يفتح الشيت لا يستطيع استعماله.
  *
+ * إيقاف الاستقبال: مفتاح في لوحة المشرفين يوقف استقبال الأسئلة ويعرض للطلاب شاشة انتظار بعبارة يختارها المشرف.
+ *
  * طريقة التركيب في masar/README.md
  */
 
@@ -36,6 +38,7 @@ const SUP_HEADERS = ['الاسم', 'الرمز', 'البريد (اختياري)'
 const T = { PUBLIC: 'عام', PRIVATE: 'خاص' };
 const S = { NEW: 'جديد', PUBLIC: 'منشور', PRIVATE: 'رد خاص', DELETED: 'محذوف' };
 const PUBLISHED_CACHE = 'published-v2';
+const DEFAULT_PAUSE_MSG = 'انتظروا إعلان البرنامج القادم';
 const SUP_CACHE = 'supervisors-v1';
 const TICKET_ABC = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
 
@@ -111,13 +114,14 @@ function salt() {
 
 // ===================== نقاط الاستقبال =====================
 function doGet() {
-  return json({ ok: true, service: 'masar-questions', version: 2 });
+  return json({ ok: true, service: 'masar-questions', version: 3 });
 }
 
 function doPost(e) {
   try {
     const body = JSON.parse((e && e.postData && e.postData.contents) || '{}');
     switch (body.action) {
+      case 'status': return json(publicStatus());
       case 'ask': return json(ask(body));
       case 'published': return json(published());
       case 'mine': return json(mine(body));
@@ -128,6 +132,7 @@ function doPost(e) {
     switch (body.action) {
       case 'login': return json({ ok: true, name: sup.name });
       case 'list': return json(list(sup));
+      case 'setStatus': return json(setStatus(body, sup));
       case 'reply': return json(reply(body, sup));
       case 'delete': return json(remove(body));
       case 'unpublish': return json(unpublish(body));
@@ -170,6 +175,7 @@ function supervisorOf(code) {
 
 // ===================== المشاركون =====================
 function ask(body) {
+  if (status().paused) return { ok: false, paused: true, error: 'استقبال الأسئلة متوقف حاليا' };
   if (String(body.website || '')) return { ok: true, ticket: '' }; // فخ البرامج الآلية: نتجاهل بصمت
   const q = clean(body.question);
   const type = body.visibility === T.PRIVATE ? T.PRIVATE : body.visibility === T.PUBLIC ? T.PUBLIC : '';
@@ -244,12 +250,35 @@ function mine(body) {
   return { ok: true, items: items };
 }
 
+// ===================== إيقاف استقبال الأسئلة =====================
+// الحالة محفوظة في خصائص السكربت: عند الإيقاف تظهر للطلاب شاشة انتظار بدل المنصة
+function status() {
+  const p = PropertiesService.getScriptProperties().getProperties();
+  return { paused: p.PAUSED === '1', message: p.PAUSE_MSG || DEFAULT_PAUSE_MSG, by: p.PAUSE_BY || '', at: p.PAUSE_AT || '' };
+}
+function publicStatus() {
+  const st = status();
+  return { ok: true, paused: st.paused, message: st.message };
+}
+function setStatus(body, sup) {
+  const paused = body.paused === true;
+  const msg = String(body.message || '').replace(/[\u0000-\u001F\u200B-\u200F\u202A-\u202E\u2066-\u2069]/g, '').trim().slice(0, 80);
+  PropertiesService.getScriptProperties().setProperties({
+    PAUSED: paused ? '1' : '0',
+    PAUSE_MSG: msg || DEFAULT_PAUSE_MSG,
+    PAUSE_BY: sup.name,
+    PAUSE_AT: new Date().toISOString()
+  });
+  return { ok: true, status: status() };
+}
+
 // ===================== المشرفون =====================
 function list(sup) {
   const all = rows();
   return {
     ok: true,
     name: sup.name,
+    status: status(),
     fresh: all.filter(r => r.status === S.NEW).sort((a, b) => a.createdMs - b.createdMs)
       .map(r => ({ id: r.id, q: r.q, type: r.type, created: r.created, draft: r.a })),
     done: all.filter(r => r.status === S.PUBLIC || r.status === S.PRIVATE).sort((a, b) => b.answeredMs - a.answeredMs).slice(0, 150)

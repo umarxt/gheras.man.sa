@@ -47,8 +47,11 @@
     await new Promise((r) => setTimeout(r, 450));
     const d = db(), find = (id) => d.items.find((i) => i.id === id);
     const now = () => new Date().toISOString();
+    if (!d.status) d.status = { paused: false, message: "انتظروا إعلان البرنامج القادم", by: "", at: "" };
     switch (action) {
+      case "status": return { ok: true, paused: d.status.paused, message: d.status.message };
       case "ask": {
+        if (d.status.paused) return { ok: false, paused: true, error: "استقبال الأسئلة متوقف حاليا" };
         const type = x.visibility === "خاص" ? "خاص" : x.visibility === "عام" ? "عام" : "";
         if (!type) return { ok: false, error: "اختر هل سؤالك عام أو خاص" };
         let t = ""; for (let k = 0; k < 8; k++) t += ABC[Math.floor(Math.random() * ABC.length)];
@@ -71,7 +74,10 @@
     if (!name) return { ok: false, error: "رمز الدخول غير صحيح" };
     switch (action) {
       case "login": return { ok: true, name };
-      case "list": return { ok: true, name,
+      case "setStatus":
+        d.status = { paused: x.paused === true, message: String(x.message || "").trim().slice(0, 80) || "انتظروا إعلان البرنامج القادم", by: name, at: now() };
+        save(d); return { ok: true, status: d.status };
+      case "list": return { ok: true, name, status: d.status,
         fresh: d.items.filter((i) => i.status === "جديد").sort((a, b) => a.created.localeCompare(b.created)).map((i) => ({ id: i.id, q: i.q, type: i.type, created: i.created, draft: i.a })),
         done: d.items.filter((i) => i.status === "منشور" || i.status === "رد خاص").sort((a, b) => b.at.localeCompare(a.at))
           .map((i) => ({ id: i.id, q: i.q, type: i.type, status: i.status === "منشور" ? "public" : "private", a: i.a, by: i.by, at: i.at })) };

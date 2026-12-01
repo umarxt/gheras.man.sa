@@ -14,7 +14,7 @@
   <script>
     try { var t = localStorage.getItem("masar-theme"); document.documentElement.setAttribute("data-theme", t === "dark" ? "dark" : "light"); } catch (e) { document.documentElement.setAttribute("data-theme", "light"); }
   </script>
-  <link rel="stylesheet" href="styles.css?v=20261122">
+  <link rel="stylesheet" href="styles.css?v=20261201">
 </head>
 <body>
 
@@ -101,6 +101,15 @@
           <div class="axis-num" id="admNum" aria-hidden="true"></div>
         </div>
 
+        <!-- استقبال الأسئلة: تشغيل وإيقاف -->
+        <section class="status-card" id="statusCard" aria-live="polite">
+          <div class="status-main">
+            <span class="status-dot" aria-hidden="true"></span>
+            <div class="status-text"><strong id="statusTitle">استقبال الأسئلة يعمل</strong><span id="statusSub">الطلاب يقدرون يرسلون أسئلتهم الآن</span></div>
+          </div>
+          <button class="switch" id="pauseSwitch" type="button" role="switch" aria-checked="true" aria-label="استقبال الأسئلة"><span class="switch-knob" aria-hidden="true"></span></button>
+        </section>
+
         <div class="tabs" role="tablist" aria-label="أقسام لوحة المشرفين">
           <button class="tab" role="tab" id="tabFresh" aria-selected="true" aria-controls="admHost" data-tab="fresh"><span class="tab-t">أسئلة جديدة<small>بانتظار الرد</small></span><span class="tab-count hot" id="cFresh">٠</span></button>
           <button class="tab" role="tab" id="tabDone" aria-selected="false" aria-controls="admHost" data-tab="done"><span class="tab-t">تم الرد<small>العامة والخاصة</small></span><span class="tab-count" id="cDone">٠</span></button>
@@ -118,6 +127,26 @@
       </div>
     </section>
   </main>
+
+  <!-- نافذة إيقاف الاستقبال -->
+  <dialog class="dlg" id="pauseDlg">
+    <form method="dialog" class="dlg-in" id="pauseForm">
+      <h3>إيقاف استقبال الأسئلة؟</h3>
+      <p>تختفي المنصة عند الطلاب، وتظهر لهم شاشة انتظار فيها العبارة التي تختارها:</p>
+      <div class="preset-list" id="presetList">
+        <label class="preset checked"><input type="radio" name="pmsg" value="انتظروا إعلان البرنامج القادم" checked>انتظروا إعلان البرنامج القادم</label>
+        <label class="preset"><input type="radio" name="pmsg" value="بانتظار بداية البرنامج">بانتظار بداية البرنامج</label>
+        <label class="preset"><input type="radio" name="pmsg" value="بانتظار إعلان البرنامج">بانتظار إعلان البرنامج</label>
+        <label class="preset"><input type="radio" name="pmsg" value="">عبارة أخرى</label>
+      </div>
+      <input class="input" id="customMsg" maxlength="80" placeholder="اكتب العبارة التي تظهر للطلاب" aria-label="عبارة أخرى" hidden>
+      <p class="hint" id="pauseMsgErr" role="alert"></p>
+      <div class="dlg-actions">
+        <button class="btn btn-danger-solid btn-sm" value="ok" id="pauseOk">إيقاف الاستقبال</button>
+        <button class="btn btn-ghost btn-sm" value="cancel" formnovalidate>إلغاء</button>
+      </div>
+    </form>
+  </dialog>
 
   <!-- نافذة التأكيد -->
   <dialog class="dlg" id="dlg">
@@ -194,10 +223,10 @@
     </div>
   </footer>
 
-  <script src="config.js?v=20261122"></script>
-  <script src="kit.js?v=20261122"></script>
-  <script src="fx.js?v=20261122"></script>
-  <script src="api.js?v=20261122"></script>
-  <script src="admin.js?v=20261122"></script>
+  <script src="config.js?v=20261201"></script>
+  <script src="kit.js?v=20261201"></script>
+  <script src="fx.js?v=20261201"></script>
+  <script src="api.js?v=20261201"></script>
+  <script src="admin.js?v=20261201"></script>
 </body>
 </html>

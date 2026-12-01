@@ -7,7 +7,7 @@
   const C = A.C, MAXQ = C.MAX_QUESTION || 600, RECENT_MS = (C.RECENT_HOURS || 24) * 3600e3;
   const PAGE = 20;
 
-  const state = { items: null, loadedAt: 0, mine: null, mineAt: 0, tab: null, shown: PAGE, lastSent: 0, lastTicket: "" };
+  const state = { items: null, loadedAt: 0, mine: null, mineAt: 0, tab: null, shown: PAGE, lastSent: 0, lastTicket: "", paused: false, pauseMsg: "" };
 
   // ——— رموز المتابعة في هذا الجهاز ———
   const TKEY = "masar-tickets", SEEN = "masar-seen";
@@ -29,14 +29,15 @@
   const SCREENS = { "": "screenHome", ask: "screenAsk", questions: "screenList", mine: "screenList", sent: "screenSent" };
   const TITLES = { ask: "اكتب سؤالك", questions: "أسئلة المشاركين", mine: "أسئلتي" };
   function show(id) {
-    ["screenHome", "screenAsk", "screenList", "screenSent"].forEach((s) => ($("#" + s).hidden = s !== id));
-    const stageScreen = id === "screenHome" || id === "screenSent";
+    ["screenHome", "screenAsk", "screenList", "screenSent", "screenPaused"].forEach((s) => ($("#" + s).hidden = s !== id));
+    const stageScreen = id === "screenHome" || id === "screenSent" || id === "screenPaused";
     $("#topbar").hidden = stageScreen;
     document.body.classList.toggle("stage-mode", stageScreen);
     window.scrollTo(0, 0);
     stageScreen ? K.stage.start($("#" + id)) : K.stage.stop();
   }
   function route() {
+    if (state.paused) return showPaused();
     let h = location.hash.replace("#", "");
     if (h === "sent" && !state.lastSent) h = "";
     if (!(h in SCREENS)) h = "";
@@ -91,6 +92,7 @@
       await MasarFX.plane.hide();
     } else {
       await MasarFX.plane.hide();
+      if (r && r.paused) { setPaused(true, ""); btn.disabled = false; return; }
       msg.textContent = (r && r.error) || "تعذر الإرسال، حاول مرة أخرى";
     }
     btn.disabled = false;
@@ -286,8 +288,38 @@
     return `<div class="empty"><svg viewBox="0 0 110 80" aria-hidden="true"><path class="e2" d="M20 30h40a12 12 0 0 1 12 12v12a12 12 0 0 1-12 12H30l-12 9v-9.6A12 12 0 0 1 8 54V42a12 12 0 0 1 12-12Z"/><path class="e1" d="M52 6h36a12 12 0 0 1 12 12v10a12 12 0 0 1-12 12h-2l5 9-12-9H52a12 12 0 0 1-12-12V18A12 12 0 0 1 52 6Z"/></svg><strong>${title}</strong><span>${sub}</span>${extra ? '<div style="margin-top:14px">' + extra + "</div>" : ""}</div>`;
   }
 
+  // ——— إيقاف استقبال الأسئلة: شاشة الانتظار ———
+  // آخر حالة معروفة تحفظ في الجهاز حتى تظهر الشاشة الصحيحة فورا، ثم نتحقق من السكربت
+  const SKEY_STATUS = "masar-status";
+  function showPaused() {
+    $("#pauseTitle").textContent = state.pauseMsg || "انتظروا إعلان البرنامج القادم";
+    document.title = "أسئلة مسار";
+    show("screenPaused");
+    const svg = $("#screenPaused svg");
+    if (svg && svg.pauseAnimations && window.matchMedia("(prefers-reduced-motion: reduce)").matches) svg.pauseAnimations();
+  }
+  function setPaused(paused, message) {
+    const was = state.paused;
+    state.paused = !!paused;
+    if (message) state.pauseMsg = message;
+    K.storage((ls) => ls.setItem(SKEY_STATUS, JSON.stringify({ paused: state.paused, message: state.pauseMsg })));
+    if (state.paused) showPaused();
+    else if (was) route();
+  }
+  async function checkStatus() {
+    try {
+      const r = await A.call("status");
+      if (r && r.ok) setPaused(r.paused, r.message);
+    } catch (e) { /* السكربت لا يرد: نبقي آخر حالة معروفة */ }
+  }
+
   // ——— البدء ———
   MasarFX.theme.init();
   if (A.PREVIEW) console.info("منصة مسار: وضع المعاينة (لا يوجد رابط Apps Script)");
+  const last = readJSON(SKEY_STATUS, null);
+  if (last) { state.paused = !!last.paused; state.pauseMsg = last.message || ""; }
   route();
+  checkStatus();
+  // نتحقق من جديد عند الرجوع للصفحة (مثلا فتحها من الخلفية في الجوال)
+  document.addEventListener("visibilitychange", () => { if (!document.hidden) checkStatus(); });
 })();

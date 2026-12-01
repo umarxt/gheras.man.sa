@@ -9,7 +9,7 @@
   const C = A.C, MAXQ = C.MAX_QUESTION || 600, MAXA = C.MAX_ANSWER || 3000;
   const SKEY = "masar-admin";
 
-  const st = { code: "", name: "", fresh: [], done: [], tab: "fresh", type: "", timer: 0, loading: false };
+  const st = { status: null, code: "", name: "", fresh: [], done: [], tab: "fresh", type: "", timer: 0, loading: false };
 
   // رمز الجلسة يحفظ في هذه النافذة فقط ويحذف عند إغلاقها
   const ss = { get() { try { return sessionStorage.getItem(SKEY) || ""; } catch (e) { return ""; } },
@@ -90,6 +90,7 @@
     const before = st.fresh.length;
     st.fresh = r.fresh || [];
     st.done = r.done || [];
+    if (r.status) renderStatus(r.status);
     if (r.name) { st.name = r.name; showName(); }
     $("#syncNote").textContent = "آخر تحديث: " + new Date().toLocaleTimeString("ar-SA-u-nu-arab", { hour: "numeric", minute: "2-digit" });
     counts();
@@ -105,6 +106,61 @@
   $$(".tab").forEach((b) => b.addEventListener("click", () => { st.tab = b.dataset.tab; render(); }));
   K.bindChoices($("#typeFilter"));
   $("#typeFilter").addEventListener("change", (e) => { st.type = e.target.value; render(); });
+
+  // ——— استقبال الأسئلة: تشغيل وإيقاف ———
+  function renderStatus(s) {
+    st.status = s;
+    const off = !!s.paused, card = $("#statusCard"), sw = $("#pauseSwitch");
+    card.classList.toggle("off", off);
+    sw.setAttribute("aria-checked", off ? "false" : "true");
+    $("#statusTitle").textContent = off ? "استقبال الأسئلة متوقف" : "استقبال الأسئلة يعمل";
+    const who = s.by ? " · " + (off ? "أوقفه " : "شغّله ") + s.by + " " + A.ago(s.at) : "";
+    $("#statusSub").textContent = off ? "يرى الطلاب شاشة انتظار: «" + s.message + "»" + who : "الطلاب يقدرون يرسلون أسئلتهم الآن" + who;
+  }
+  async function saveStatus(paused, message) {
+    const sw = $("#pauseSwitch");
+    sw.disabled = true;
+    let r;
+    try { r = await A.call("setStatus", { code: st.code, paused, message }); } catch (e) { r = { ok: false, error: "تعذر الاتصال، حاول مرة أخرى" }; }
+    sw.disabled = false;
+    if (r && r.ok) {
+      renderStatus(r.status);
+      MasarFX.notify(paused ? "أُوقف استقبال الأسئلة، ويرى الطلاب شاشة الانتظار" : "رجع استقبال الأسئلة، والمنصة مفتوحة للطلاب");
+    } else if (r && /طلب غير معروف/.test(r.error || "")) {
+      K.toast("حدّث سكربت قوقل إلى النسخة الجديدة أولا", 4200);
+    } else handleFail(r);
+  }
+  // نافذة الإيقاف: اختيار العبارة
+  const pauseDlg = $("#pauseDlg"), customMsg = $("#customMsg");
+  K.bindChoices($("#presetList"));
+  $("#presetList").addEventListener("change", () => {
+    const custom = ($('input[name="pmsg"]:checked') || {}).value === "";
+    customMsg.hidden = !custom;
+    if (custom) customMsg.focus();
+    $("#pauseMsgErr").textContent = "";
+  });
+  $("#pauseForm").addEventListener("submit", (e) => {
+    if (e.submitter && e.submitter.value === "ok" && !customMsg.hidden && !customMsg.value.trim()) {
+      e.preventDefault();
+      $("#pauseMsgErr").textContent = "اكتب العبارة أولا";
+      customMsg.focus();
+    }
+  });
+  $("#pauseSwitch").addEventListener("click", async () => {
+    const paused = !!(st.status && st.status.paused);
+    if (!paused) {
+      pauseDlg.returnValue = "";
+      pauseDlg.showModal();
+      pauseDlg.addEventListener("close", () => {
+        if (pauseDlg.returnValue !== "ok") return;
+        const v = ($('input[name="pmsg"]:checked') || {}).value;
+        saveStatus(true, v === "" ? customMsg.value.trim() : v);
+      }, { once: true });
+    } else {
+      if (!(await confirmDlg({ title: "تشغيل استقبال الأسئلة؟", text: "تختفي شاشة الانتظار، ويقدر الطلاب يرسلون أسئلتهم من جديد.", ok: "تشغيل الاستقبال" }))) return;
+      saveStatus(false, st.status.message);
+    }
+  });
 
   // ——— العرض ———
   function render() {

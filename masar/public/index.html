@@ -14,7 +14,7 @@
   <script>
     try { var t = localStorage.getItem("masar-theme"); document.documentElement.setAttribute("data-theme", t === "dark" ? "dark" : "light"); } catch (e) { document.documentElement.setAttribute("data-theme", "light"); }
   </script>
-  <link rel="stylesheet" href="styles.css?v=20261122">
+  <link rel="stylesheet" href="styles.css?v=20261201">
 </head>
 <body>
 
@@ -202,6 +202,54 @@
       </div>
     </section>
 
+    <!-- شاشة الانتظار: تظهر بدل المنصة إذا أوقف المشرفون استقبال الأسئلة -->
+    <section class="screen stage home paused" id="screenPaused" hidden>
+      <div class="stage-inner">
+        <div class="stage-logo">
+          <span class="halo" aria-hidden="true"></span>
+          <img class="logo-color" src="assets/logo.png" alt="مسار"><img class="logo-white" src="assets/logo-white.png" alt="" aria-hidden="true">
+        </div>
+        <div class="wait-scene" aria-hidden="true">
+          <svg viewBox="0 0 360 210">
+            <g class="w-cloud c1"><path d="M38 44a12 12 0 0 1 22-7 15 15 0 0 1 27 6 10 10 0 0 1 1 20H42a10 10 0 0 1-4-19Z"/></g>
+            <g class="w-cloud c2"><path d="M262 62a10 10 0 0 1 18-6 12 12 0 0 1 22 5 8 8 0 0 1 1 16h-37a8 8 0 0 1-4-15Z"/></g>
+            <g class="w-plane">
+              <path class="w-plane-top" d="M-11-1 12-7-3 4Z"/><path class="w-plane-keel" d="M-3 4 12-7-1 9Z"/>
+              <animateMotion dur="11s" repeatCount="indefinite" rotate="auto" path="M30 64C90 2 270 2 330 52C300 88 232 30 180 44C128 58 62 98 30 64Z"/>
+            </g>
+            <path class="w-ground" d="M40 192h280"/>
+            <!-- كتب البرنامج -->
+            <rect class="w-b1" x="128" y="168" width="104" height="24" rx="5"/><rect class="w-page" x="222" y="172" width="6" height="16" rx="1.5"/><rect class="w-spine" x="140" y="178" width="34" height="3.5" rx="1.75"/>
+            <rect class="w-b2" x="136" y="147" width="90" height="21" rx="5"/><rect class="w-page" x="216" y="151" width="6" height="13" rx="1.5"/><rect class="w-spine" x="146" y="156" width="26" height="3" rx="1.5"/>
+            <rect class="w-b3" x="132" y="128" width="96" height="19" rx="5"/><rect class="w-page" x="218" y="131" width="6" height="13" rx="1.5"/><rect class="w-spine" x="142" y="136" width="30" height="3" rx="1.5"/>
+            <!-- صاحبنا جالس ينتظر ويهز رجليه -->
+            <g class="w-kid">
+              <path class="w-leg w-leg-a" d="M174 125 172 147"/><path class="w-leg w-leg-b" d="M182 125 184 147"/>
+              <path class="w-body" d="M178 96v30"/>
+              <path class="w-body" d="M178 103 168 114l4 7M178 103l10 10-3 8"/>
+              <circle class="w-head" cx="178" cy="84" r="11"/>
+              <path class="w-cap" d="M165 75 178 69l13 6-13 6Z"/><path class="w-tassel" d="M189 75.5v7"/>
+              <g class="w-eyes"><circle cx="174" cy="83" r="1.6"/><circle cx="182" cy="83" r="1.6"/></g>
+              <path class="w-smile" d="M174.5 89q3.5 2.4 7 0"/>
+              <circle class="w-cheek" cx="170.5" cy="88" r="1.5"/><circle class="w-cheek" cx="185.5" cy="88" r="1.5"/>
+            </g>
+            <!-- ساعة رملية تنقلب -->
+            <g class="w-hg">
+              <rect class="w-hg-bar" x="250" y="150" width="24" height="4" rx="2"/><rect class="w-hg-bar" x="250" y="188" width="24" height="4" rx="2"/>
+              <path class="w-hg-glass" d="M253 154c0 12 9 14 9 17s-9 5-9 17h18c0-12-9-14-9-17s9-5 9-17Z"/>
+              <path class="w-sand w-sand-top" d="M255.5 157h13l-6.5 12Z"/>
+              <path class="w-sand w-sand-bot" d="M255.5 187h13l-6.5-10Z"/>
+              <path class="w-stream" d="M262 170v15"/>
+            </g>
+          </svg>
+        </div>
+        <p class="stage-kicker">منصة أسئلة مسار</p>
+        <h1 class="stage-title" id="pauseTitle">انتظروا إعلان البرنامج القادم</h1>
+        <p class="stage-sub">استقبال الأسئلة متوقف حاليا، ونرجع لكم مع انطلاق البرنامج بإذن الله</p>
+        <p class="wait-dots" aria-hidden="true"><i></i><i></i><i></i></p>
+      </div>
+    </section>
+
     <!-- بعد الإرسال -->
     <section class="screen stage" id="screenSent" hidden>
       <div class="stage-inner">
@@ -287,10 +335,10 @@
     </div>
   </footer>
 
-  <script src="config.js?v=20261122"></script>
-  <script src="kit.js?v=20261122"></script>
-  <script src="fx.js?v=20261122"></script>
-  <script src="api.js?v=20261122"></script>
-  <script src="app.js?v=20261122"></script>
+  <script src="config.js?v=20261201"></script>
+  <script src="kit.js?v=20261201"></script>
+  <script src="fx.js?v=20261201"></script>
+  <script src="api.js?v=20261201"></script>
+  <script src="app.js?v=20261201"></script>
 </body>
 </html>
