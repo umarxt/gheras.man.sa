@@ -2,6 +2,11 @@
 [build]
   publish = "public"
 
+# خادم MCP لربط المنصة بـ Claude: netlify/functions/mcp.mjs على الرابط /mcp/المفتاح
+[functions]
+  directory = "netlify/functions"
+  node_bundler = "esbuild"
+
 # رابط الاستبانة القصير /s/المعرف يفتح صفحة المجيب
 [[redirects]]
   from = "/s/*"

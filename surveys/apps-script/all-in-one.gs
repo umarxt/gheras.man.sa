@@ -423,6 +423,7 @@ var GSchema = (function () {
   };
 })();
 if (typeof window !== "undefined") window.GSchema = GSchema;
+if (typeof module !== "undefined" && module.exports) module.exports = GSchema;   // لخادم MCP على Netlify
 
 
 /**
