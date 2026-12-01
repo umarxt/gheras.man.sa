@@ -14,7 +14,9 @@ const SETTINGS = {
   // الحد الأقصى لحجم الملف الواحد (ميغابايت)
   MAX_FILE_MB: 10,
   // مدة الجلسة بعد الدخول (ثوان، الحد الأعلى ٦ ساعات)
-  SESSION_SECONDS: 21600
+  SESSION_SECONDS: 21600,
+  // رمز دخول «مدير المنصة» الذي تكتبه الدالة setup في ورقة المستخدمين
+  ADMIN_CODE: '1198'
 };
 
 const SH_USERS = 'المستخدمون';
@@ -451,10 +453,11 @@ function setup() {
   if (!u) {
     u = book.insertSheet(SH_USERS, 0);
     head(u, ['الاسم', 'الرمز الشخصي', 'الدور (مدير / مصمم)', 'البريد', 'مفعل (نعم / لا)', 'الواجهات (الإدارة، الاستبانات، الإعلانات)']);
-    const code = 'gheras-' + GSchema.uid(6);
+    const code = String(SETTINGS.ADMIN_CODE || ('gheras-' + GSchema.uid(6)));
+    u.getRange('B:B').setNumberFormat('@');
     u.getRange(2, 1, 1, 6).setValues([['مدير المنصة', code, 'مدير', Session.getEffectiveUser().getEmail(), 'نعم', 'الإدارة، الاستبانات، الإعلانات']]);
     u.setColumnWidths(1, 6, 180);
-    Logger.log('رمز دخول مدير المنصة: ' + code + ' (غيره من ورقة المستخدمين)');
+    Logger.log('رمز دخول مدير المنصة: ' + code + ' (تغيره من ورقة المستخدمين)');
   }
   u.getRange('C2:C').setDataValidation(SpreadsheetApp.newDataValidation().requireValueInList(['مدير', 'مصمم'], true).build());
   u.getRange('E2:E').setDataValidation(SpreadsheetApp.newDataValidation().requireValueInList(['نعم', 'لا'], true).build());

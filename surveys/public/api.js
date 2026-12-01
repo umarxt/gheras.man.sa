@@ -1,6 +1,6 @@
 /* منصة الاستبانات — الاتصال بالخادم
    إذا ضبط APPS_SCRIPT_URL في config.js تذهب الطلبات إلى Google Apps Script،
-   وإلا تعمل المنصة في وضع التجربة بقاعدة بيانات وهمية داخل المتصفح (رمز الدخول 1234). */
+   وإلا تعمل المنصة في وضع التجربة بقاعدة بيانات وهمية داخل المتصفح (رمز الدخول 1198). */
 (function () {
   "use strict";
   const CFG = window.GHERAS_CONFIG || {};
@@ -25,7 +25,7 @@
   function save(db) { store((ls) => ls.setItem(DB_KEY, JSON.stringify(db))); }
   const ALL = ["admin", "survey", "ads"];
   const USERS = [
-    { name: "مدير المنصة", role: "مدير", code: "1234", spaces: ALL },
+    { name: "مدير المنصة", role: "مدير", code: "1198", spaces: ALL },
     { name: "قسم البرامج", role: "مصمم", code: "5678", spaces: ["survey"] },
     { name: "الإدارة التنفيذية", role: "مصمم", code: "9999", spaces: ["admin"] }
   ];
