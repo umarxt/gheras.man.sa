@@ -5,13 +5,40 @@
      PLATFORM_CODE  رمز دخول المنصة (مستخدم يفتح الواجهات التي تريد أن يصل إليها Claude)
    الأدوات: عرض الاستبانات وقراءة ردودها وملخصها، وإنشاء استبانة وتعديلها، وفتحها وإغلاقها. لا حذف. */
 import dns from "node:dns";
-import net from "node:net";
+import https from "node:https";
 import GSchema from "../../public/schema.js";
 import CONFIG from "../../public/config.js";
 
-// خوادم Netlify قد تعلق عند الاتصال بـ Google عبر IPv6، فنقدم IPv4
 dns.setDefaultResultOrder("ipv4first");
-if (net.setDefaultAutoSelectFamily) net.setDefaultAutoSelectFamily(true);
+
+// طلب HTTPS باتصال جديد في كل مرة (agent: false). Netlify يجمد الدالة بين الطلبات،
+// فالاتصال المحفوظ من طلب سابق قد يكون ميتا ويعلق الطلب التالي إذا أعيد استعماله.
+function request(method, url, body, ms) {
+  return new Promise((resolve, reject) => {
+    const req = https.request(url, {
+      method, agent: false, timeout: ms,
+      headers: body == null ? {} : { "Content-Type": "text/plain;charset=utf-8", "Content-Length": Buffer.byteLength(body) }
+    }, (res) => {
+      const chunks = [];
+      res.on("data", (c) => chunks.push(c));
+      res.on("end", () => resolve({ status: res.statusCode, location: res.headers.location, text: Buffer.concat(chunks).toString("utf8") }));
+      res.on("error", reject);
+    });
+    req.on("timeout", () => req.destroy(new Error("timeout after " + ms + "ms")));
+    req.on("error", reject);
+    if (body != null) req.write(body);
+    req.end();
+  });
+}
+// Apps Script يرد على POST بتحويل 302 إلى رابط فيه النتيجة يقرأ بـ GET
+async function postFollow(url, body, ms) {
+  const deadline = Date.now() + ms;
+  let r = await request("POST", url, body, ms);
+  for (let hops = 0; r.status >= 300 && r.status < 400 && r.location && hops < 3; hops++) {
+    r = await request("GET", new URL(r.location, url).toString(), null, Math.max(1000, deadline - Date.now()));
+  }
+  return r;
+}
 
 const S = GSchema;
 const SERVER = { name: "gheras-surveys", version: "1.0.0" };
@@ -28,9 +55,9 @@ async function gas(payload) {
   for (let i = 1; ; i++) {
     const t0 = Date.now();
     try {
-      const res = await fetch(url, { method: "POST", headers: { "Content-Type": "text/plain;charset=utf-8" }, body: JSON.stringify(payload), redirect: "follow", signal: AbortSignal.timeout(TIMEOUT_MS) });
-      if (!res.ok) throw new Error("Apps Script HTTP " + res.status);
-      const out = await res.json();
+      const res = await postFollow(url, JSON.stringify(payload), TIMEOUT_MS);
+      if (res.status !== 200) throw new Error("Apps Script HTTP " + res.status);
+      const out = JSON.parse(res.text);
       console.log(`gas ${payload.action} ok in ${Date.now() - t0}ms (try ${i})`);
       return out;
     } catch (e) {
