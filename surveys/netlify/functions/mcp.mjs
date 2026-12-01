@@ -47,14 +47,16 @@ async function postFollow(url, body, ms) {
 const S = GSchema;
 const SERVER = { name: "gheras-surveys", version: "1.0.0" };
 const VERSIONS = ["2025-06-18", "2025-03-26", "2024-11-05"];
-const TIMEOUT_MS = 12000;
+// Apps Script يرد من خوادم Netlify أحيانا بعد ١٥ ثانية أو أكثر، فالمهلة طويلة
+const TIMEOUT_MS = 25000;
 
 // ——— الاتصال بخادم Apps Script ———
 let token = "";
 async function gas(payload) {
   const url = process.env.APPS_SCRIPT_URL || CONFIG.APPS_SCRIPT_URL;
   if (!url) throw new Error("APPS_SCRIPT_URL is not set in public/config.js");
-  // الحفظ لا يعاد حتى لا تنشأ استبانة مرتين؛ القراءة والدخول يعادان مرة إذا علق الاتصال
+  // تعاد القراءة والدخول مرة إذا انقطع الاتصال، لا إذا تأخر الرد (فالإعادة تضاعف الانتظار).
+  // والحفظ لا يعاد أبدا حتى لا تنشأ استبانة مرتين.
   const tries = payload.action === "save" ? 1 : 2;
   for (let i = 1; ; i++) {
     const t0 = Date.now();
@@ -67,7 +69,7 @@ async function gas(payload) {
     } catch (e) {
       const why = (e && e.message) || String(e);
       console.error(`gas ${payload.action} failed (try ${i}): ${why}`);
-      if (i >= tries) throw new UserError("The platform server did not answer (" + payload.action + "): " + why + ". Try again.");
+      if (i >= tries || /timeout/.test(why)) throw new UserError("The platform server did not answer (" + payload.action + "): " + why + ". Try again.");
     }
   }
 }
