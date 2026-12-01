@@ -4,21 +4,40 @@
      MCP_KEY        مفتاح سري طويل يكون آخر جزء في رابط الربط
      PLATFORM_CODE  رمز دخول المنصة (مستخدم يفتح الواجهات التي تريد أن يصل إليها Claude)
    الأدوات: عرض الاستبانات وقراءة ردودها وملخصها، وإنشاء استبانة وتعديلها، وفتحها وإغلاقها. لا حذف. */
+import dns from "node:dns";
+import net from "node:net";
 import GSchema from "../../public/schema.js";
 import CONFIG from "../../public/config.js";
+
+// خوادم Netlify قد تعلق عند الاتصال بـ Google عبر IPv6، فنقدم IPv4
+dns.setDefaultResultOrder("ipv4first");
+if (net.setDefaultAutoSelectFamily) net.setDefaultAutoSelectFamily(true);
 
 const S = GSchema;
 const SERVER = { name: "gheras-surveys", version: "1.0.0" };
 const VERSIONS = ["2025-06-18", "2025-03-26", "2024-11-05"];
+const TIMEOUT_MS = 12000;
 
 // ——— الاتصال بخادم Apps Script ———
 let token = "";
 async function gas(payload) {
   const url = process.env.APPS_SCRIPT_URL || CONFIG.APPS_SCRIPT_URL;
   if (!url) throw new Error("APPS_SCRIPT_URL is not set in public/config.js");
-  const res = await fetch(url, { method: "POST", headers: { "Content-Type": "text/plain;charset=utf-8" }, body: JSON.stringify(payload), redirect: "follow" });
-  if (!res.ok) throw new Error("Apps Script HTTP " + res.status);
-  return res.json();
+  // الحفظ لا يعاد حتى لا تنشأ استبانة مرتين؛ القراءة والدخول يعادان مرة إذا علق الاتصال
+  const tries = payload.action === "save" ? 1 : 2;
+  for (let i = 1; ; i++) {
+    const t0 = Date.now();
+    try {
+      const res = await fetch(url, { method: "POST", headers: { "Content-Type": "text/plain;charset=utf-8" }, body: JSON.stringify(payload), redirect: "follow", signal: AbortSignal.timeout(TIMEOUT_MS) });
+      if (!res.ok) throw new Error("Apps Script HTTP " + res.status);
+      const out = await res.json();
+      console.log(`gas ${payload.action} ok in ${Date.now() - t0}ms (try ${i})`);
+      return out;
+    } catch (e) {
+      console.error(`gas ${payload.action} failed in ${Date.now() - t0}ms (try ${i}):`, e && (e.cause || e.message || e));
+      if (i >= tries) throw new UserError("The platform server did not answer in time (" + payload.action + "). Try again.");
+    }
+  }
 }
 async function login() {
   const code = process.env.PLATFORM_CODE;
