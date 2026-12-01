@@ -14,7 +14,7 @@
   <script>
     try { var t = localStorage.getItem("masar-theme"); document.documentElement.setAttribute("data-theme", t === "dark" ? "dark" : "light"); } catch (e) { document.documentElement.setAttribute("data-theme", "light"); }
   </script>
-  <link rel="stylesheet" href="styles.css?v=20261201">
+  <link rel="stylesheet" href="styles.css?v=20261202">
 </head>
 <body>
 
@@ -113,13 +113,14 @@
         <div class="tabs" role="tablist" aria-label="أقسام لوحة المشرفين">
           <button class="tab" role="tab" id="tabFresh" aria-selected="true" aria-controls="admHost" data-tab="fresh"><span class="tab-t">أسئلة جديدة<small>بانتظار الرد</small></span><span class="tab-count hot" id="cFresh">٠</span></button>
           <button class="tab" role="tab" id="tabDone" aria-selected="false" aria-controls="admHost" data-tab="done"><span class="tab-t">تم الرد<small>العامة والخاصة</small></span><span class="tab-count" id="cDone">٠</span></button>
+          <button class="tab" role="tab" id="tabSup" aria-selected="false" aria-controls="admHost" data-tab="sup" hidden><span class="tab-t">المشرفون<small>للمدير العام</small></span><span class="tab-count" id="cSup">٠</span></button>
         </div>
         <div class="seg type-filter" id="typeFilter" role="radiogroup" aria-label="نوع السؤال">
           <label class="checked"><input type="radio" name="tf" value="" checked>الكل</label>
           <label><input type="radio" name="tf" value="عام">العامة</label>
           <label><input type="radio" name="tf" value="خاص">الخاصة</label>
         </div>
-        <div class="actions" style="margin:0 0 14px">
+        <div class="actions" id="listBar" style="margin:0 0 14px">
           <p class="hint" id="syncNote"></p>
           <button class="btn btn-ghost btn-sm btn-icon" id="refreshBtn" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7"/></svg>تحديث</button>
         </div>
@@ -223,10 +224,10 @@
     </div>
   </footer>
 
-  <script src="config.js?v=20261201"></script>
-  <script src="kit.js?v=20261201"></script>
-  <script src="fx.js?v=20261201"></script>
-  <script src="api.js?v=20261201"></script>
-  <script src="admin.js?v=20261201"></script>
+  <script src="config.js?v=20261202"></script>
+  <script src="kit.js?v=20261202"></script>
+  <script src="fx.js?v=20261202"></script>
+  <script src="api.js?v=20261202"></script>
+  <script src="admin.js?v=20261202"></script>
 </body>
 </html>

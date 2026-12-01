@@ -9,7 +9,7 @@
   const C = A.C, MAXQ = C.MAX_QUESTION || 600, MAXA = C.MAX_ANSWER || 3000;
   const SKEY = "masar-admin";
 
-  const st = { status: null, code: "", name: "", fresh: [], done: [], tab: "fresh", type: "", timer: 0, loading: false };
+  const st = { role: "sup", sups: null, status: null, code: "", name: "", fresh: [], done: [], tab: "fresh", type: "", timer: 0, loading: false };
 
   // رمز الجلسة يحفظ في هذه النافذة فقط ويحذف عند إغلاقها
   const ss = { get() { try { return sessionStorage.getItem(SKEY) || ""; } catch (e) { return ""; } },
@@ -41,12 +41,12 @@
   K.portalGate({
     verify: async (code) => {
       const r = await A.call("login", { code });
-      if (r && r.ok) { st.name = r.name || ""; return { ok: true }; }
+      if (r && r.ok) { st.name = r.name || ""; st.role = r.role || "sup"; return { ok: true }; }
       return { ok: false, error: (r && r.error) || "رمز الدخول غير صحيح" };
     },
     onEnter: (code) => enter(code)
   });
-  if (A.PREVIEW) $("#gateSub").textContent = "وضع المعاينة — رموز تجريبية لمشرفين: 1198 و 1996";
+  if (A.PREVIEW) $("#gateSub").textContent = "وضع المعاينة — المدير العام: 1000، والمشرفون: 1198 و 1996";
 
   function enter(code) {
     st.code = code; ss.set(code);
@@ -60,8 +60,12 @@
   }
   // اسم المشرف: في الشريط العلوي (يختفي في الجوال لضيق المكان) وفي رأس اللوحة (يظهر دائما)
   function showName() {
-    $("#roleChip").textContent = st.name;
-    $("#admEyebrow").textContent = st.name ? "لوحة المشرفين · " + st.name : "لوحة المشرفين";
+    const admin = st.role === "admin";
+    $("#roleChip").textContent = st.name + (admin ? " · مدير عام" : "");
+    $("#admEyebrow").textContent = (admin ? "لوحة المدير العام" : "لوحة المشرفين") + (st.name ? " · " + st.name : "");
+    $("#tabSup").hidden = !admin;
+    if (!admin && st.tab === "sup") st.tab = "fresh";
+    if (st.status) renderStatus(st.status);
   }
   function logout(msg) {
     clearInterval(st.timer);
@@ -72,7 +76,7 @@
   $("#logoutBtn").addEventListener("click", () => logout());
 
   // لا نحدث القائمة تلقائيا والمشرف يكتب
-  const busyEditing = () => { const a = document.activeElement; return a && a.tagName === "TEXTAREA" && $("#admHost").contains(a); };
+  const busyEditing = () => { const a = document.activeElement; return st.tab === "sup" || (a && a.tagName === "TEXTAREA" && $("#admHost").contains(a)); };
 
   // ——— التحميل ———
   async function load(quiet) {
@@ -91,7 +95,7 @@
     st.fresh = r.fresh || [];
     st.done = r.done || [];
     if (r.status) renderStatus(r.status);
-    if (r.name) { st.name = r.name; showName(); }
+    if (r.name) { st.name = r.name; if (r.role) st.role = r.role; showName(); }
     $("#syncNote").textContent = "آخر تحديث: " + new Date().toLocaleTimeString("ar-SA-u-nu-arab", { hour: "numeric", minute: "2-digit" });
     counts();
     render();
@@ -103,7 +107,7 @@
     $("#cFresh").classList.toggle("hot", st.fresh.length > 0);
   }
   $("#refreshBtn").addEventListener("click", () => load());
-  $$(".tab").forEach((b) => b.addEventListener("click", () => { st.tab = b.dataset.tab; render(); }));
+  $$(".tab").forEach((b) => b.addEventListener("click", () => { st.tab = b.dataset.tab; if (st.tab === "sup") loadSups(); else render(); }));
   K.bindChoices($("#typeFilter"));
   $("#typeFilter").addEventListener("change", (e) => { st.type = e.target.value; render(); });
 
@@ -113,16 +117,19 @@
     const off = !!s.paused, card = $("#statusCard"), sw = $("#pauseSwitch");
     card.classList.toggle("off", off);
     sw.setAttribute("aria-checked", off ? "false" : "true");
+    sw.disabled = st.role !== "admin";
+    sw.title = st.role === "admin" ? "" : "يتحكم بالاستقبال المدير العام";
     $("#statusTitle").textContent = off ? "استقبال الأسئلة متوقف" : "استقبال الأسئلة يعمل";
     const who = s.by ? " · " + (off ? "أوقفه " : "شغّله ") + s.by + " " + A.ago(s.at) : "";
-    $("#statusSub").textContent = off ? "يرى الطلاب شاشة انتظار: «" + s.message + "»" + who : "الطلاب يقدرون يرسلون أسئلتهم الآن" + who;
+    $("#statusSub").textContent = (off ? "يرى الطلاب شاشة انتظار: «" + s.message + "»" + who : "الطلاب يقدرون يرسلون أسئلتهم الآن" + who)
+      + (st.role === "admin" ? "" : " · التشغيل والإيقاف للمدير العام");
   }
   async function saveStatus(paused, message) {
     const sw = $("#pauseSwitch");
     sw.disabled = true;
     let r;
     try { r = await A.call("setStatus", { code: st.code, paused, message }); } catch (e) { r = { ok: false, error: "تعذر الاتصال، حاول مرة أخرى" }; }
-    sw.disabled = false;
+    sw.disabled = st.role !== "admin";
     if (r && r.ok) {
       renderStatus(r.status);
       MasarFX.notify(paused ? "أُوقف استقبال الأسئلة، ويرى الطلاب شاشة الانتظار" : "رجع استقبال الأسئلة، والمنصة مفتوحة للطلاب");
@@ -162,9 +169,127 @@
     }
   });
 
+  // ——— المدير العام: إدارة المشرفين ———
+  // كل إضافة أو تعديل أو حذف هنا يكتب في ورقة «المشرفون» في الشيت
+  async function loadSups() {
+    render();
+    if (!st.sups) $("#admHost").innerHTML = '<div class="skeleton"></div>';
+    let r;
+    try { r = await A.call("supList", { code: st.code }); } catch (e) { r = { ok: false, error: "تعذر الاتصال" }; }
+    if (r && r.ok) { st.sups = r.items || []; $("#cSup").textContent = A.toAr(st.sups.filter((u) => u.active).length); if (st.tab === "sup") renderSups(); }
+    else if (r && /طلب غير معروف/.test(r.error || "")) $("#admHost").innerHTML = empty("حدّث سكربت قوقل", "إدارة المشرفين تحتاج النسخة الجديدة من السكربت");
+    else handleFail(r);
+  }
+  const genCode = () => { const a = new Uint32Array(1); crypto.getRandomValues(a); return String(100000 + (a[0] % 900000)); };
+  function renderSups() {
+    const list = st.sups || [];
+    $("#admTitle").textContent = "المشرفون";
+    $("#admLead").textContent = "أضف مقدمي الحقيبة وأعطِ كل واحد رمزه، أو أوقفه أو احذفه. كل تغيير يحفظ في ورقة «المشرفون» في الشيت";
+    $("#admNum").textContent = A.toAr(list.filter((u) => u.active).length);
+    const roleChip = (u) => u.role === "admin" ? '<span class="chip new">مدير عام</span>' : '<span class="chip">مشرف</span>';
+    $("#admHost").innerHTML = `
+      <form class="card sup-add" id="supForm" novalidate>
+        <h2 class="card-title">إضافة مشرف</h2>
+        <div class="sup-grid">
+          <div class="field"><label for="supName">الاسم<span class="req">*</span></label><input class="input" id="supName" maxlength="60" placeholder="مثال: أ. محمد" autocomplete="off"><small class="hint">يظهر مع ردوده</small></div>
+          <div class="field"><label for="supCode">رمز الدخول<span class="req">*</span></label>
+            <div class="ticket-row"><input class="input" id="supCode" dir="ltr" maxlength="20" autocomplete="off" value="${genCode()}"><button class="btn btn-ghost-line btn-sm" type="button" id="supGen">رمز جديد</button></div>
+            <small class="hint">أرقام أو حروف إنجليزية، ٤ على الأقل</small></div>
+          <div class="field"><label for="supEmail">البريد (اختياري)</label><input class="input" id="supEmail" dir="ltr" type="email" maxlength="120" placeholder="name@example.com" autocomplete="off"><small class="hint">يصله تنبيه عند وصول سؤال جديد</small></div>
+          <div class="field"><span class="field-label">الصلاحية</span>
+            <div class="seg" id="supRole" role="radiogroup"><label class="checked"><input type="radio" name="supRole" value="sup" checked>مشرف</label><label><input type="radio" name="supRole" value="admin">مدير عام</label></div>
+            <small class="hint">المدير العام يدير المشرفين ويوقف الاستقبال</small></div>
+        </div>
+        <p class="hint" id="supMsg" role="alert"></p>
+        <div class="adm-actions"><button class="btn btn-primary btn-sm" type="submit" id="supAddBtn">إضافة المشرف</button></div>
+      </form>
+      ${list.length ? list.map((u) => `
+      <article class="qa sup-row${u.active ? "" : " off"}" data-key="${A.esc(u.code)}">
+        <div class="sup-head">
+          <div class="sup-who"><strong>${A.esc(u.name)}</strong>${roleChip(u)}${u.me ? '<span class="chip blue">أنت</span>' : ""}${u.active ? "" : '<span class="chip muted">موقوف</span>'}</div>
+          <button class="switch sm" type="button" role="switch" aria-checked="${u.active}" aria-label="تفعيل ${A.esc(u.name)}" data-sact="toggle"${u.me ? " disabled" : ""}><span class="switch-knob" aria-hidden="true"></span></button>
+        </div>
+        <div class="sup-meta">
+          <span>الرمز <bdi class="sup-code" dir="ltr">${A.esc(u.code)}</bdi> <button class="link-btn" type="button" data-sact="copy">نسخ</button></span>
+          ${u.email ? `<span><bdi dir="ltr">${A.esc(u.email)}</bdi></span>` : ""}
+        </div>
+        <div class="adm-actions">
+          <button class="btn btn-ghost-line btn-sm" type="button" data-sact="code">تغيير الرمز</button>
+          ${u.me ? "" : `<button class="btn btn-ghost-line btn-sm" type="button" data-sact="role">${u.role === "admin" ? "اجعله مشرفا" : "اجعله مديرا عاما"}</button>
+          <button class="btn btn-danger btn-sm" type="button" data-sact="remove">حذف</button>`}
+        </div>
+      </article>`).join("") : empty("لا يوجد مشرفون", "أضف أول مشرف من النموذج أعلاه")}`;
+    K.bindChoices($("#supRole"));
+  }
+  $("#admHost").addEventListener("submit", async (e) => {
+    if (e.target.id !== "supForm") return;
+    e.preventDefault();
+    const name = $("#supName").value.trim(), code = $("#supCode").value.trim(), email = $("#supEmail").value.trim();
+    const role = ($('input[name="supRole"]:checked') || {}).value || "sup";
+    const m = $("#supMsg");
+    if (!name) { m.textContent = "اكتب اسم المشرف"; $("#supName").focus(); return; }
+    if (!/^[A-Za-z0-9]{4,20}$/.test(code)) { m.textContent = "الرمز من ٤ إلى ٢٠ حرفا أو رقما إنجليزيا، بلا مسافات"; $("#supCode").focus(); return; }
+    m.textContent = "";
+    $("#supAddBtn").disabled = true;
+    const r = await supCall("supAdd", { name, newCode: code, email, role });
+    $("#supAddBtn").disabled = false;
+    if (r) { MasarFX.notify("أُضيف " + name + "، ورمزه " + code); loadSups(); }
+  });
+  async function supCall(action, data) {
+    let r;
+    try { r = await A.call(action, Object.assign({ code: st.code }, data)); } catch (e) { r = { ok: false, error: "تعذر الاتصال، حاول مرة أخرى" }; }
+    if (r && r.ok) return r;
+    const msg = (r && r.error) || "تعذر تنفيذ الطلب";
+    if (/رمز الدخول|محاولات/.test(msg)) { logout(msg); return null; }
+    const m = $("#supMsg"); if (m && action === "supAdd") m.textContent = msg; else K.toast(msg, 3600);
+    return null;
+  }
+  $("#admHost").addEventListener("click", async (e) => {
+    if (e.target.id === "supGen") { $("#supCode").value = genCode(); return; }
+    const b = e.target.closest("[data-sact]");
+    if (!b) return;
+    const row = b.closest("[data-key]"), key = row.dataset.key, u = (st.sups || []).find((x) => x.code === key);
+    if (!u) return;
+    const act = b.dataset.sact;
+    if (act === "copy") {
+      try { await navigator.clipboard.writeText(u.code); K.toast("نُسخ رمز " + u.name); } catch (err) { K.toast("الرمز: " + u.code); }
+      return;
+    }
+    if (act === "toggle") {
+      b.disabled = true;
+      const r = await supCall("supUpdate", { key, active: !u.active });
+      b.disabled = false;
+      if (r) { MasarFX.notify(u.active ? "أُوقف " + u.name + "، ولا يقدر يدخل اللوحة" : "فُعّل " + u.name + " من جديد"); loadSups(); }
+      return;
+    }
+    if (act === "code") {
+      const code = genCode();
+      if (!(await confirmDlg({ title: "تغيير رمز " + u.name + "؟", text: "الرمز القديم يتوقف فورا، وأعطه الرمز الجديد ليدخل به.", quote: code, ok: "تغيير الرمز" }))) return;
+      const r = await supCall("supUpdate", { key, newCode: code });
+      if (r) { MasarFX.notify("رمز " + u.name + " الجديد: " + code); loadSups(); }
+      return;
+    }
+    if (act === "role") {
+      const toAdmin = u.role !== "admin";
+      if (!(await confirmDlg({ title: toAdmin ? "جعل " + u.name + " مديرا عاما؟" : "جعل " + u.name + " مشرفا؟", text: toAdmin ? "يقدر يضيف المشرفين ويحذفهم ويوقف استقبال الأسئلة." : "يبقى يرد على الأسئلة، لكن ما يدير المشرفين ولا يوقف الاستقبال.", ok: "تأكيد" }))) return;
+      const r = await supCall("supUpdate", { key, role: toAdmin ? "admin" : "sup" });
+      if (r) { MasarFX.notify(toAdmin ? u.name + " صار مديرا عاما" : u.name + " صار مشرفا"); loadSups(); }
+      return;
+    }
+    if (act === "remove") {
+      if (!(await confirmDlg({ title: "حذف " + u.name + "؟", text: "يُحذف من ورقة «المشرفون» ولا يقدر يدخل اللوحة. ردوده السابقة تبقى باسمه.", ok: "حذف", danger: true }))) return;
+      const r = await supCall("supRemove", { key });
+      if (r) { MasarFX.notify("حُذف " + u.name); loadSups(); }
+    }
+  });
+
   // ——— العرض ———
   function render() {
     $$(".tab").forEach((b) => b.setAttribute("aria-selected", b.dataset.tab === st.tab ? "true" : "false"));
+    const sup = st.tab === "sup";
+    $("#typeFilter").hidden = sup;
+    $("#listBar").hidden = sup;
+    if (sup) return renderSups();
     const host = $("#admHost");
     const fresh = st.tab === "fresh";
     const list = (fresh ? st.fresh : st.done).filter((i) => !st.type || i.type === st.type);
@@ -313,7 +438,7 @@
   MasarFX.theme.init();
   const saved = ss.get();
   if (saved) {
-    A.call("login", { code: saved }).then((r) => { if (r && r.ok) { st.name = r.name || ""; enter(saved); } else { ss.set(""); show("screenGate"); } })
+    A.call("login", { code: saved }).then((r) => { if (r && r.ok) { st.name = r.name || ""; st.role = r.role || "sup"; enter(saved); } else { ss.set(""); show("screenGate"); } })
       .catch(() => show("screenGate"));
   } else show("screenGate");
 })();

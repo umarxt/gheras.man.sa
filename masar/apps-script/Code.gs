@@ -12,6 +12,7 @@
  * ولا هوية الزائر، والموقع يرسل بلا ملفات تعريف. رمز المتابعة عشوائي ولا يحفظ نصه،
  * بل بصمته فقط، فحتى من يفتح الشيت لا يستطيع استعماله.
  *
+ * المدير العام: صف في ورقة «المشرفون» صلاحيته «مدير عام»، يضيف المشرفين ويوقفهم ويحذفهم من اللوحة، ويتحكم في إيقاف الاستقبال.
  * إيقاف الاستقبال: مفتاح في لوحة المشرفين يوقف استقبال الأسئلة ويعرض للطلاب شاشة انتظار بعبارة يختارها المشرف.
  *
  * طريقة التركيب في masar/README.md
@@ -34,7 +35,8 @@ const SHEET_OLD = 'الأسئلة (النسخة السابقة)';
 const SHEET_SUP = 'المشرفون';
 const HEADERS = ['المعرف', 'وقت الوصول', 'السؤال', 'النوع', 'الحالة', 'الرد', 'المشرف', 'وقت الرد', 'بصمة رمز المتابعة', 'نص السؤال قبل التعديل'];
 const COL = { id: 1, created: 2, q: 3, type: 4, status: 5, a: 6, by: 7, answered: 8, ticket: 9, original: 10 };
-const SUP_HEADERS = ['الاسم', 'الرمز', 'البريد (اختياري)', 'فعال'];
+const SUP_HEADERS = ['الاسم', 'الرمز', 'البريد (اختياري)', 'فعال', 'الصلاحية'];
+const ROLE = { SUP: 'مشرف', ADMIN: 'مدير عام' };
 const T = { PUBLIC: 'عام', PRIVATE: 'خاص' };
 const S = { NEW: 'جديد', PUBLIC: 'منشور', PRIVATE: 'رد خاص', DELETED: 'محذوف' };
 const PUBLISHED_CACHE = 'published-v2';
@@ -90,18 +92,32 @@ function migrate(ss, oldSh) {
 
 function ensureSupervisors(ss) {
   let sh = ss.getSheetByName(SHEET_SUP);
-  if (sh) return sh;
+  if (sh) {
+    // ترقية: عمود «الصلاحية» (مشرف أو مدير عام) للورقة القديمة
+    if (String(sh.getRange(1, 5).getValue()) !== SUP_HEADERS[4]) {
+      sh.getRange(1, 5).setValue(SUP_HEADERS[4]).setFontWeight('bold').setBackground('#15463F').setFontColor('#FFFFFF');
+      sh.setColumnWidth(5, 110);
+      const last = sh.getLastRow();
+      if (last > 1) sh.getRange(2, 5, last - 1, 1).setValue(ROLE.SUP);
+      roleRule(sh);
+    }
+    return sh;
+  }
   sh = ss.insertSheet(SHEET_SUP);
   sh.setRightToLeft(true);
   sh.getRange(1, 1, 1, SUP_HEADERS.length).setValues([SUP_HEADERS])
     .setFontWeight('bold').setBackground('#15463F').setFontColor('#FFFFFF');
   sh.setFrozenRows(1);
-  [180, 120, 240, 70].forEach((w, i) => sh.setColumnWidth(i + 1, w));
+  [180, 120, 240, 70, 110].forEach((w, i) => sh.setColumnWidth(i + 1, w));
   sh.getRange('B:B').setNumberFormat('@'); // الرمز نص حتى لا تضيع الأصفار في أوله
   sh.getRange(2, 4, 200, 1).insertCheckboxes();
   // حسابان للبداية: غيّر الأسماء والرموز، وأضف صفا لكل مقدم حقيبة
-  sh.getRange(2, 1, 2, 4).setValues([['المشرف ١', '1198', '', true], ['المشرف ٢', '1996', '', true]]);
+  sh.getRange(2, 1, 2, 5).setValues([['المشرف ١', '1198', '', true, ROLE.SUP], ['المشرف ٢', '1996', '', true, ROLE.SUP]]);
+  roleRule(sh);
   return sh;
+}
+function roleRule(sh) {
+  sh.getRange(2, 5, 200, 1).setDataValidation(SpreadsheetApp.newDataValidation().requireValueInList([ROLE.SUP, ROLE.ADMIN], true).build());
 }
 
 // ملح سري لبصمات رموز المتابعة، يحفظ في خصائص السكربت لا في الشيت
@@ -114,7 +130,7 @@ function salt() {
 
 // ===================== نقاط الاستقبال =====================
 function doGet() {
-  return json({ ok: true, service: 'masar-questions', version: 3 });
+  return json({ ok: true, service: 'masar-questions', version: 4 });
 }
 
 function doPost(e) {
@@ -130,9 +146,13 @@ function doPost(e) {
     const sup = supervisorOf(body.code);
     if (!sup) return json({ ok: false, error: sup === null ? 'محاولات كثيرة، حاول بعد ١٠ دقائق' : 'رمز الدخول غير صحيح' });
     switch (body.action) {
-      case 'login': return json({ ok: true, name: sup.name });
+      case 'login': return json({ ok: true, name: sup.name, role: sup.role });
       case 'list': return json(list(sup));
-      case 'setStatus': return json(setStatus(body, sup));
+      case 'setStatus': return json(sup.role === 'admin' ? setStatus(body, sup) : adminOnly());
+      case 'supList': return json(sup.role === 'admin' ? supList(sup) : adminOnly());
+      case 'supAdd': return json(sup.role === 'admin' ? supAdd(body) : adminOnly());
+      case 'supUpdate': return json(sup.role === 'admin' ? supUpdate(body, sup) : adminOnly());
+      case 'supRemove': return json(sup.role === 'admin' ? supRemove(body, sup) : adminOnly());
       case 'reply': return json(reply(body, sup));
       case 'delete': return json(remove(body));
       case 'unpublish': return json(unpublish(body));
@@ -154,11 +174,19 @@ function supervisors() {
   if (hit) return JSON.parse(hit);
   const sh = ensureSupervisors(SpreadsheetApp.getActiveSpreadsheet());
   const last = sh.getLastRow();
-  const list = last < 2 ? [] : sh.getRange(2, 1, last - 1, 4).getDisplayValues()
-    .map(r => ({ name: String(r[0]).trim(), code: String(r[1]).trim(), email: String(r[2]).trim(), active: String(r[3]).toUpperCase() === 'TRUE' }))
-    .filter(s => s.name && s.code && s.active);
+  const list = supRows(sh).filter(s => s.name && s.code && s.active);
   cache.put(SUP_CACHE, JSON.stringify(list), 60);
   return list;
+}
+
+// كل صفوف ورقة «المشرفون» (الفعال وغير الفعال) مع رقم الصف
+function supRows(sh) {
+  const last = sh.getLastRow();
+  if (last < 2) return [];
+  return sh.getRange(2, 1, last - 1, 5).getDisplayValues().map((r, i) => ({
+    row: i + 2, name: String(r[0]).trim(), code: String(r[1]).trim(), email: String(r[2]).trim(),
+    active: String(r[3]).toUpperCase() === 'TRUE', role: String(r[4]).trim() === ROLE.ADMIN ? 'admin' : 'sup'
+  })).filter(s => s.name || s.code);
 }
 
 // يرجع المشرف، أو '' إن كان الرمز خاطئا، أو null إن تجاوزت المحاولات الخاطئة الحد (حماية من التخمين)
@@ -272,12 +300,101 @@ function setStatus(body, sup) {
   return { ok: true, status: status() };
 }
 
+// ===================== المدير العام: إدارة المشرفين =====================
+// المدير العام صف في ورقة «المشرفون» صلاحيته «مدير عام». كل تغيير هنا يكتب في الورقة نفسها.
+function adminOnly() { return { ok: false, error: 'هذا الإجراء للمدير العام فقط' }; }
+
+function supSheet() { return ensureSupervisors(SpreadsheetApp.getActiveSpreadsheet()); }
+function supChanged() { CacheService.getScriptCache().remove(SUP_CACHE); }
+function cleanName(v, max) { return String(v || '').replace(/[\u0000-\u001F\u200B-\u200F\u202A-\u202E\u2066-\u2069]/g, '').replace(/^[=+\-@]+/, '').trim().slice(0, max); }
+function cleanCode(v) { return String(v || '').replace(/\s+/g, '').slice(0, 20); }
+function codeError(code) {
+  if (!/^[A-Za-z0-9]{4,20}$/.test(code)) return 'الرمز من ٤ إلى ٢٠ حرفا أو رقما إنجليزيا، بلا مسافات';
+  return '';
+}
+
+function supList(me) {
+  const items = supRows(supSheet()).map(s => ({ name: s.name, code: s.code, email: s.email, active: s.active, role: s.role, me: s.code === me.code }));
+  return { ok: true, items: items };
+}
+
+function supAdd(body) {
+  const name = cleanName(body.name, 60), code = cleanCode(body.newCode), email = cleanName(body.email, 120);
+  const role = body.role === 'admin' ? ROLE.ADMIN : ROLE.SUP;
+  if (!name) return { ok: false, error: 'اكتب اسم المشرف' };
+  const ce = codeError(code); if (ce) return { ok: false, error: ce };
+  if (email && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return { ok: false, error: 'البريد غير صحيح' };
+  const lock = LockService.getScriptLock(); lock.waitLock(20000);
+  try {
+    const sh = supSheet(), rows = supRows(sh);
+    if (rows.some(s => s.code === code)) return { ok: false, error: 'هذا الرمز مستخدم لمشرف آخر، اختر رمزا غيره' };
+    // أول صف فارغ بعد آخر مشرف (خانات «فعال» الفارغة تجعل getLastRow غير دقيق)
+    const row = rows.reduce((m, x) => Math.max(m, x.row), 1) + 1;
+    sh.getRange(row, 2).setNumberFormat('@');
+    sh.getRange(row, 1, 1, 5).setValues([[name, code, email, true, role]]);
+    if (row > 201) sh.getRange(row, 4).insertCheckboxes().check();
+    SpreadsheetApp.flush();
+  } finally { lock.releaseLock(); }
+  supChanged();
+  return { ok: true };
+}
+
+// body.key = رمز المشرف الحالي، ثم أي من: active, role, newCode (رمز جديد), name
+function supUpdate(body, me) {
+  const key = cleanCode(body.key);
+  const lock = LockService.getScriptLock(); lock.waitLock(20000);
+  try {
+    const sh = supSheet(), rows = supRows(sh), s = rows.find(x => x.code === key);
+    if (!s) return { ok: false, error: 'المشرف غير موجود، حدّث الصفحة' };
+    const admins = rows.filter(x => x.role === 'admin' && x.active);
+    if (typeof body.active === 'boolean') {
+      if (!body.active && s.code === me.code) return { ok: false, error: 'لا تقدر توقف حسابك وأنت داخل به' };
+      if (!body.active && s.role === 'admin' && admins.length <= 1) return { ok: false, error: 'لازم يبقى مدير عام واحد فعال على الأقل' };
+      sh.getRange(s.row, 4).setValue(body.active);
+    }
+    if (body.role === 'admin' || body.role === 'sup') {
+      if (body.role === 'sup' && s.role === 'admin' && admins.length <= 1) return { ok: false, error: 'لازم يبقى مدير عام واحد فعال على الأقل' };
+      sh.getRange(s.row, 5).setValue(body.role === 'admin' ? ROLE.ADMIN : ROLE.SUP);
+    }
+    if (body.newCode !== undefined) {
+      const code = cleanCode(body.newCode), ce = codeError(code);
+      if (ce) return { ok: false, error: ce };
+      if (rows.some(x => x.code === code && x.row !== s.row)) return { ok: false, error: 'هذا الرمز مستخدم لمشرف آخر، اختر رمزا غيره' };
+      sh.getRange(s.row, 2).setNumberFormat('@').setValue(code);
+    }
+    if (body.name !== undefined) {
+      const name = cleanName(body.name, 60);
+      if (!name) return { ok: false, error: 'اكتب اسم المشرف' };
+      sh.getRange(s.row, 1).setValue(name);
+    }
+    SpreadsheetApp.flush();
+  } finally { lock.releaseLock(); }
+  supChanged();
+  return { ok: true };
+}
+
+function supRemove(body, me) {
+  const key = cleanCode(body.key);
+  if (key === me.code) return { ok: false, error: 'لا تقدر تحذف حسابك وأنت داخل به' };
+  const lock = LockService.getScriptLock(); lock.waitLock(20000);
+  try {
+    const sh = supSheet(), rows = supRows(sh), s = rows.find(x => x.code === key);
+    if (!s) return { ok: false, error: 'المشرف غير موجود، حدّث الصفحة' };
+    if (s.role === 'admin' && rows.filter(x => x.role === 'admin' && x.active).length <= 1) return { ok: false, error: 'لازم يبقى مدير عام واحد فعال على الأقل' };
+    sh.deleteRow(s.row);
+    SpreadsheetApp.flush();
+  } finally { lock.releaseLock(); }
+  supChanged();
+  return { ok: true };
+}
+
 // ===================== المشرفون =====================
 function list(sup) {
   const all = rows();
   return {
     ok: true,
     name: sup.name,
+    role: sup.role,
     status: status(),
     fresh: all.filter(r => r.status === S.NEW).sort((a, b) => a.createdMs - b.createdMs)
       .map(r => ({ id: r.id, q: r.q, type: r.type, created: r.created, draft: r.a })),

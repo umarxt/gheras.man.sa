@@ -1250,3 +1250,21 @@ a.topbar-back { text-decoration: none; }
 .preset input { accent-color: var(--accent); margin: 0; }
 .preset.checked { border-color: var(--accent); background: var(--sel-bg); }
 #customMsg { margin-top: 10px; }
+
+/* ——— المدير العام: إدارة المشرفين ——— */
+.sup-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 16px 18px; }
+.sup-grid .hint { font-size: 12.5px; }
+.sup-add .adm-actions { margin-top: 8px; }
+#supMsg:empty { display: none; }
+#supMsg { color: var(--danger); margin-top: 12px; }
+.sup-row { display: grid; gap: 10px; }
+.sup-row.off { opacity: .7; }
+.sup-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.sup-who { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; min-width: 0; }
+.sup-who strong { font-weight: 500; font-size: 19px; }
+.sup-meta { display: flex; flex-wrap: wrap; gap: 6px 20px; font-size: 14px; color: var(--muted); }
+.sup-code { color: var(--ink); letter-spacing: .1em; font-size: 15px; }
+.sup-row .adm-actions { margin-top: 2px; }
+.switch.sm { width: 48px; height: 27px; }
+.switch.sm .switch-knob { width: 19px; height: 19px; }
+.switch.sm[aria-checked="false"] .switch-knob { transform: translateX(-21px); }

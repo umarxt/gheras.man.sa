@@ -21,7 +21,6 @@
 
   // ——— وضع المعاينة: يحاكي السكربت في هذا المتصفح فقط ———
   const KEY = "masar-preview-db-v2";
-  const SUPS = { "1198": "أ. محمد", "1996": "أ. خالد" };
   const ABC = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
   const normT = (t) => String(t || "").toUpperCase().replace(/[^A-Z0-9]/g, "");
   const fmtT = (t) => { t = normT(t); return t.slice(0, 4) + "-" + t.slice(4, 8); };
@@ -47,6 +46,11 @@
     await new Promise((r) => setTimeout(r, 450));
     const d = db(), find = (id) => d.items.find((i) => i.id === id);
     const now = () => new Date().toISOString();
+    if (!d.sups) d.sups = [
+      { name: "المدير العام", code: "1000", email: "", active: true, role: "admin" },
+      { name: "أ. محمد", code: "1198", email: "", active: true, role: "sup" },
+      { name: "أ. خالد", code: "1996", email: "", active: true, role: "sup" }
+    ];
     if (!d.status) d.status = { paused: false, message: "انتظروا إعلان البرنامج القادم", by: "", at: "" };
     switch (action) {
       case "status": return { ok: true, paused: d.status.paused, message: d.status.message };
@@ -70,14 +74,56 @@
         }) };
       }
     }
-    const name = SUPS[String(x.code || "").trim()];
-    if (!name) return { ok: false, error: "رمز الدخول غير صحيح" };
+    const me = d.sups.find((u) => u.active && u.code === String(x.code || "").trim());
+    if (!me) return { ok: false, error: "رمز الدخول غير صحيح" };
+    const name = me.name, admin = me.role === "admin";
+    const only = { ok: false, error: "هذا الإجراء للمدير العام فقط" };
+    const findSup = (k) => d.sups.find((u) => u.code === String(k || ""));
+    const admins = () => d.sups.filter((u) => u.role === "admin" && u.active).length;
+    const badCode = (c) => /^[A-Za-z0-9]{4,20}$/.test(c) ? "" : "الرمز من ٤ إلى ٢٠ حرفا أو رقما إنجليزيا، بلا مسافات";
     switch (action) {
-      case "login": return { ok: true, name };
+      case "login": return { ok: true, name, role: me.role };
+      case "supList": return admin ? { ok: true, items: d.sups.map((u) => Object.assign({}, u, { me: u === me })) } : only;
+      case "supAdd": {
+        if (!admin) return only;
+        const nm = String(x.name || "").trim(), c = String(x.newCode || "").replace(/\s+/g, "");
+        if (!nm) return { ok: false, error: "اكتب اسم المشرف" };
+        if (badCode(c)) return { ok: false, error: badCode(c) };
+        if (findSup(c)) return { ok: false, error: "هذا الرمز مستخدم لمشرف آخر، اختر رمزا غيره" };
+        d.sups.push({ name: nm, code: c, email: String(x.email || "").trim(), active: true, role: x.role === "admin" ? "admin" : "sup" });
+        save(d); return { ok: true };
+      }
+      case "supUpdate": {
+        if (!admin) return only;
+        const u = findSup(x.key); if (!u) return { ok: false, error: "المشرف غير موجود، حدّث الصفحة" };
+        if (typeof x.active === "boolean") {
+          if (!x.active && u === me) return { ok: false, error: "لا تقدر توقف حسابك وأنت داخل به" };
+          if (!x.active && u.role === "admin" && admins() <= 1) return { ok: false, error: "لازم يبقى مدير عام واحد فعال على الأقل" };
+          u.active = x.active;
+        }
+        if (x.role === "sup" && u.role === "admin" && admins() <= 1) return { ok: false, error: "لازم يبقى مدير عام واحد فعال على الأقل" };
+        if (x.role === "admin" || x.role === "sup") u.role = x.role;
+        if (x.newCode !== undefined) {
+          const c = String(x.newCode).replace(/\s+/g, "");
+          if (badCode(c)) return { ok: false, error: badCode(c) };
+          if (d.sups.some((v) => v !== u && v.code === c)) return { ok: false, error: "هذا الرمز مستخدم لمشرف آخر، اختر رمزا غيره" };
+          u.code = c;
+        }
+        if (x.name !== undefined) { if (!String(x.name).trim()) return { ok: false, error: "اكتب اسم المشرف" }; u.name = String(x.name).trim(); }
+        save(d); return { ok: true };
+      }
+      case "supRemove": {
+        if (!admin) return only;
+        const u = findSup(x.key); if (!u) return { ok: false, error: "المشرف غير موجود، حدّث الصفحة" };
+        if (u === me) return { ok: false, error: "لا تقدر تحذف حسابك وأنت داخل به" };
+        if (u.role === "admin" && admins() <= 1) return { ok: false, error: "لازم يبقى مدير عام واحد فعال على الأقل" };
+        d.sups = d.sups.filter((v) => v !== u); save(d); return { ok: true };
+      }
       case "setStatus":
+        if (!admin) return only;
         d.status = { paused: x.paused === true, message: String(x.message || "").trim().slice(0, 80) || "انتظروا إعلان البرنامج القادم", by: name, at: now() };
         save(d); return { ok: true, status: d.status };
-      case "list": return { ok: true, name, status: d.status,
+      case "list": return { ok: true, name, role: me.role, status: d.status,
         fresh: d.items.filter((i) => i.status === "جديد").sort((a, b) => a.created.localeCompare(b.created)).map((i) => ({ id: i.id, q: i.q, type: i.type, created: i.created, draft: i.a })),
         done: d.items.filter((i) => i.status === "منشور" || i.status === "رد خاص").sort((a, b) => b.at.localeCompare(a.at))
           .map((i) => ({ id: i.id, q: i.q, type: i.type, status: i.status === "منشور" ? "public" : "private", a: i.a, by: i.by, at: i.at })) };
