@@ -307,6 +307,8 @@ body::before { content: ""; position: fixed; inset: 0 0 auto; height: env(safe-a
   padding-right: max(var(--gutter), env(safe-area-inset-right, 0px));
   display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 16px;
 }
+.topbar-start { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.topbar-home { display: flex; align-items: center; flex: none; }
 .topbar-logo { height: 30px; width: auto; }
 .topbar-title { font-size: 15px; color: var(--ink-2); text-align: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 .topbar-end { display: flex; align-items: center; gap: 12px; }
