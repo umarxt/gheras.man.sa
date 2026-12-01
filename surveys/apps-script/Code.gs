@@ -11,6 +11,8 @@
 const SETTINGS = {
   // اسم مجلد الملفات المرفوعة في Google Drive
   FILES_FOLDER: 'منصة الاستبانات — الملفات',
+  // اسم مجلد ملفات الردود في Google Drive: لكل استبانة ملف قوقل شيتس مستقل باسمها
+  RESPONSES_FOLDER: 'منصة الاستبانات — الردود',
   // الحد الأقصى لحجم الملف الواحد (ميغابايت)
   MAX_FILE_MB: 10,
   // مدة الجلسة بعد الدخول (ثوان، الحد الأعلى ٦ ساعات)
@@ -124,7 +126,7 @@ function regAll() {
   return vals.map((r, i) => ({
     row: i + 2, id: String(r[0]), title: String(r[1]), owner: String(r[2]),
     editors: String(r[3] || '').split('،').map(x => x.trim()).filter(Boolean),
-    created: iso(r[4]), updated: iso(r[5]), count: Number(r[6]) || 0, gid: r[7] === '' ? null : Number(r[7]),
+    created: iso(r[4]), updated: iso(r[5]), count: Number(r[6]) || 0, file: fileIdOf(r[7]),
     cols: r[8] ? JSON.parse(r[8]) : [], deleted: String(r[9]) === 'نعم', slug: String(r[10] || ''), raw: r
   })).filter(x => x.id);
 }
@@ -152,27 +154,51 @@ function regWrite(rec, survey) {
   const def = JSON.stringify(Object.assign({}, survey, { owner: undefined, editors: undefined, created: undefined, updated: undefined }));
   if (def.length > CHUNK * DEF_CHUNKS) throw new Error('too big');
   const row = [rec.id, clean(survey.title, 200), rec.owner, rec.editors.join('، '), new Date(rec.created), new Date(rec.updated), rec.count,
-    rec.gid == null ? '' : rec.gid, JSON.stringify(rec.cols), rec.deleted ? 'نعم' : '', survey.slug || ''].concat(chunks(def, DEF_CHUNKS));
+    rec.file || '', JSON.stringify(rec.cols), rec.deleted ? 'نعم' : '', survey.slug || ''].concat(chunks(def, DEF_CHUNKS));
   if (!rec.row) rec.row = sh.getLastRow() + 1;
   sh.getRange(rec.row, 1, 1, row.length).setValues([row]);
 }
 
-// ===================== أوراق الردود =====================
-function sheetName(title, id) {
-  return ('ردود ' + String(title || '').replace(/[\[\]\*\?\/\\:']/g, ' ').trim()).slice(0, 80) + ' (' + id + ')';
+// ===================== ملفات الردود =====================
+// لكل استبانة ملف قوقل شيتس مستقل باسمها، في مجلد «منصة الاستبانات — الردود» في درايف.
+// يحفظ معرف الملف في عمود «ورقة الردود» في ورقة الاستبانات.
+function fileIdOf(v) {
+  const t = String(v == null ? '' : v).trim();
+  return /^\d*$/.test(t) ? '' : t;   // رقم = ورقة داخلية من نسخة سابقة، فينشأ لها ملف جديد
+}
+function fileName(title) {
+  return String(title || '').replace(/\s+/g, ' ').trim().slice(0, 120) || 'استبانة بلا عنوان';
+}
+function driveFolder(prop, name) {
+  const props = PropertiesService.getScriptProperties();
+  const id = props.getProperty(prop);
+  if (id) { try { const f = DriveApp.getFolderById(id); if (!f.isTrashed()) return f; } catch (e) { /* أنشئه من جديد */ } }
+  const f = DriveApp.createFolder(name);
+  props.setProperty(prop, f.getId());
+  return f;
+}
+function respBook(rec) {
+  if (!rec.file) return null;
+  try {
+    if (DriveApp.getFileById(rec.file).isTrashed()) return null;
+    return SpreadsheetApp.openById(rec.file);
+  } catch (e) { return null; }
 }
 function respSheet(rec, survey) {
-  let sh = rec.gid == null ? null : ss().getSheets().find(x => x.getSheetId() === rec.gid);
-  if (!sh) {
-    sh = ss().insertSheet(sheetName(survey.title, rec.id));
-    sh.setRightToLeft(true);
-    sh.getRange(1, 1, 1, FIXED_COLS.length).setValues([FIXED_COLS]);
-    sh.setFrozenRows(1);
-    sh.setFrozenColumns(1);
-    sh.getRange('B2:B').setNumberFormat('yyyy/mm/dd hh:mm');
-    rec.gid = sh.getSheetId();
-    rec.cols = [];
-  }
+  const book = respBook(rec);
+  if (book) return book.getSheets()[0];
+  const nb = SpreadsheetApp.create(fileName(survey.title));
+  nb.setSpreadsheetTimeZone('Asia/Riyadh');
+  DriveApp.getFileById(nb.getId()).moveTo(driveFolder('RESPONSES_FOLDER_ID', SETTINGS.RESPONSES_FOLDER));
+  const sh = nb.getSheets()[0];
+  sh.setName('الردود');
+  sh.setRightToLeft(true);
+  sh.getRange(1, 1, 1, FIXED_COLS.length).setValues([FIXED_COLS]);
+  sh.setFrozenRows(1);
+  sh.setFrozenColumns(1);
+  sh.getRange('B2:B').setNumberFormat('yyyy/mm/dd hh:mm');
+  rec.file = nb.getId();
+  rec.cols = [];
   return sh;
 }
 // يضيف أعمدة الأسئلة الجديدة ويحدث عناوين الموجودة؛ لا يحذف عمودا حتى لا تضيع ردود سابقة
@@ -185,8 +211,9 @@ function syncColumns(rec, survey, sh) {
   if (sh.getMaxColumns() < head.length) sh.insertColumnsAfter(sh.getMaxColumns(), head.length - sh.getMaxColumns());
   sh.getRange(1, 1, 1, head.length).setValues([head])
     .setFontWeight('bold').setBackground('#1C437D').setFontColor('#ffffff').setWrap(true).setVerticalAlignment('middle');
-  const want2 = sheetName(survey.title, rec.id);
-  if (sh.getName() !== want2) { try { sh.setName(want2); } catch (e) { /* الاسم مستخدم */ } }
+  // إذا تغير عنوان الاستبانة يتغير اسم ملفها
+  const book = sh.getParent(), name = fileName(survey.title);
+  if (book.getName() !== name) book.rename(name);
 }
 function respRow(rec, survey, ref, time, email, grade, answers) {
   return [ref, time, clean(email, 200), grade ? grade.earned + '/' + grade.total : '']
@@ -208,7 +235,7 @@ function actList(p, user) {
       questions: GSchema.questions(s).length, accent: s.theme.accent || 'navy', slug: s.slug || '', official: !!s.official };
   }) };
 }
-function sheetUrl(rec) { return rec.gid == null ? ss().getUrl() : ss().getUrl() + '#gid=' + rec.gid; }
+function sheetUrl(rec) { return rec.file ? 'https://docs.google.com/spreadsheets/d/' + rec.file + '/edit' : ''; }
 function actGet(p, user) {
   const rec = regFind(p.id);
   if (!rec || !can(user, rec)) return { ok: false, error: 'الاستبانة غير موجودة أو لا تملك صلاحيتها' };
@@ -235,7 +262,7 @@ function actSave(p, user) {
       const all = regAll().map(x => x.id);
       let id; do { id = GSchema.uid(6); } while (all.indexOf(id) >= 0);
       s.space = spaceOf(s) === 'admin' ? 'admin' : 'survey';
-      rec = { row: 0, id: id, owner: user.name, editors: [], created: now, count: 0, gid: null, cols: [], deleted: false };
+      rec = { row: 0, id: id, owner: user.name, editors: [], created: now, count: 0, file: '', cols: [], deleted: false };
       s.id = id;
     }
     if (user.spaces.indexOf(s.space) < 0) return { ok: false, error: 'لا تملك صلاحية واجهة ' + SPACE_NAMES[s.space] };
@@ -251,8 +278,8 @@ function actRemove(p, user) {
   if (!rec || !can(user, rec)) return { ok: false, error: 'الاستبانة غير موجودة' };
   if (rec.owner !== user.name && user.role !== 'مدير') return { ok: false, error: 'يحذف الاستبانة مالكها أو المدير فقط' };
   sheet(SH_REG).getRange(rec.row, REG_HEAD.indexOf('محذوفة') + 1).setValue('نعم');
-  const sh = rec.gid == null ? null : ss().getSheets().find(x => x.getSheetId() === rec.gid);
-  if (sh) { try { sh.setName(('محذوفة ' + sh.getName()).slice(0, 99)); sh.setTabColor('#6F6F6E'); } catch (e) { /* تجاهل */ } }
+  const book = respBook(rec);
+  if (book) { try { book.rename('محذوفة — ' + book.getName()); } catch (e) { /* تجاهل */ } }
   return { ok: true };
 }
 function logRows(id) {
@@ -278,7 +305,7 @@ function actDelResponse(p, user) {
   try {
     const hit = logRows(rec.id).find(x => String(x.r[0]) === String(p.ref));
     if (hit) sheet(SH_LOG).deleteRow(hit.row);
-    const sh = rec.gid == null ? null : ss().getSheets().find(x => x.getSheetId() === rec.gid);
+    const book = respBook(rec), sh = book ? book.getSheets()[0] : null;
     if (sh) { const row = findRef(sh, String(p.ref)); if (row > 1) sh.deleteRow(row); }
     rec.count = Math.max(0, logRows(rec.id).length);
     sheet(SH_REG).getRange(rec.row, 7).setValue(rec.count);
