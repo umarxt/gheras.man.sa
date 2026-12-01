@@ -75,6 +75,22 @@
 .opt.multi .opt-letter { border-radius: 11px; }
 .opt.multi .opt-letter .ic { opacity: 0; transform: scale(.6); transition: opacity .2s, transform .25s var(--ease-out); stroke-width: 2.4; }
 .opt.multi.checked .opt-letter .ic { opacity: 1; transform: none; }
+/* أيقونات الخيارات */
+.opt-letter.has-icon .ic, .opt.multi .opt-letter.has-icon .ic { opacity: 1; transform: none; stroke-width: 1.9; }
+.opt.multi .opt-letter.has-icon { border-radius: 50%; }
+.opt.no-badge { padding-inline-start: 20px; min-height: 62px; }
+.opt-ic-btn { flex: none; width: 34px; height: 34px; border-radius: 50%; border: 0; padding: 0; cursor: pointer;
+  display: grid; place-items: center; background: var(--well); color: var(--accent); box-shadow: var(--knob); transition: transform .15s; }
+.opt-ic-btn:hover { transform: scale(1.08); }
+.opt-row .mo-mark.none { border-style: dashed; }
+.menu.icon-grid { display: grid; grid-template-columns: repeat(6, 44px); gap: 4px; min-width: 0; }
+.menu.icon-grid button { width: 44px; height: 44px; padding: 0; justify-content: center; border-radius: 12px; }
+.menu.icon-grid button span:not(.tick) { display: none; }
+.menu.icon-grid button.on { background: var(--sel-bg); color: var(--accent); box-shadow: inset 0 0 0 1.5px var(--accent); }
+.menu.icon-grid button .tick { display: none; }
+.menu.icon-grid hr, .menu.icon-grid .wide { grid-column: 1 / -1; }
+.menu.icon-grid button.wide { width: auto; padding: 0 12px; justify-content: flex-start; }
+.menu.icon-grid button.wide span:not(.tick) { display: inline; }
 .info-card .info-text { margin: 0; color: var(--ink-2); font-size: 17px; white-space: pre-line; }
 .info-card .card-title:last-child { margin: 0; }
 .media-card { margin: 0 0 18px; }

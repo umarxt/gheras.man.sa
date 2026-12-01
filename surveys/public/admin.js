@@ -239,12 +239,12 @@
   // ——— قائمة صغيرة منبثقة ———
   let menuEl = null;
   function closeMenu() { if (menuEl) { menuEl.remove(); menuEl = null; } }
-  function openMenu(anchor, items) {
+  function openMenu(anchor, items, cls) {
     closeMenu();
     const m = document.createElement("div");
-    m.className = "menu";
+    m.className = "menu" + (cls ? " " + cls : "");
     m.setAttribute("role", "menu");
-    m.innerHTML = items.map((it) => it === "-" ? "<hr>" : `<button type="button" role="menuitem" data-mi="${it.id}" class="${it.on ? "on" : ""} ${it.danger ? "danger" : ""}">${it.icon ? icon(it.icon, 18) : ""}<span>${esc(it.label)}</span>${it.check ? `<span class="tick">${icon("check", 18)}</span>` : ""}</button>`).join("");
+    m.innerHTML = items.map((it) => it === "-" ? "<hr>" : `<button type="button" role="menuitem" data-mi="${it.id}" title="${esc(it.label)}" class="${it.on ? "on" : ""} ${it.danger ? "danger" : ""} ${it.wide ? "wide" : ""}">${it.icon ? icon(it.icon, 18) : ""}<span>${esc(it.label)}</span>${it.check ? `<span class="tick">${icon("check", 18)}</span>` : ""}</button>`).join("");
     document.body.appendChild(m);
     const r = anchor.getBoundingClientRect(), mw = m.offsetWidth, mh = m.offsetHeight;
     let left = r.left; if (left + mw > innerWidth - 12) left = innerWidth - mw - 12; if (left < 12) left = 12;
@@ -261,7 +261,7 @@
     m._at = Date.now();
     const first = m.querySelector("button"); if (first) first.focus({ preventScroll: true });
   }
-  document.addEventListener("pointerdown", (e) => { if (menuEl && !menuEl.contains(e.target) && !e.target.closest("[data-cardmenu],[data-more],[data-typemenu],[data-secmenu],[data-spacemenu]")) closeMenu(); });
+  document.addEventListener("pointerdown", (e) => { if (menuEl && !menuEl.contains(e.target) && !e.target.closest("[data-cardmenu],[data-more],[data-typemenu],[data-secmenu],[data-spacemenu],[data-opticon]")) closeMenu(); });
   document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeMenu(); });
   window.addEventListener("scroll", () => { if (menuEl && Date.now() - menuEl._at > 700) closeMenu(); }, { passive: true });
 
@@ -443,14 +443,16 @@
     const multiSec = cur.survey.sections.length > 1;
     let body = "";
     if (T.choice) {
-      const mark = (i) => it.type === "dropdown" ? `<span class="num">${toAr(i + 1)}</span>` : `<span class="mo-mark ${it.type === "checkbox" ? "sq" : ""}"></span>`;
+      const mark = (i, which) => it.type === "dropdown" ? `<span class="num">${toAr(i + 1)}</span>`
+        : it.optStyle === "icons" && which != null && !inKey ? `<button class="opt-ic-btn" type="button" data-opticon="${which}" title="اختر أيقونة" aria-label="أيقونة الخيار">${icon(which === "other" ? (it.otherIcon || "edit") : (it.options[which].icon || it.optIcon || "star"), 18)}</button>`
+        : `<span class="mo-mark ${it.type === "checkbox" ? "sq" : ""} ${it.optStyle === "none" ? "none" : ""}"></span>`;
       const key = (it.quiz && it.quiz.key) || [];
       body = `<ul class="opt-list">${it.options.map((o, i) => inKey
         ? `<li class="opt-row key-row ${key.includes(o.label) ? "is-key" : ""}" data-keyopt="${i}" role="button" tabindex="0">${mark(i)}<span class="plain-in" style="border:0">${esc(o.label)}</span>${key.includes(o.label) ? icon("check", 18) : ""}</li>`
-        : `<li class="opt-row">${mark(i)}<input class="plain-in" data-opt="${i}" value="${esc(o.label)}" aria-label="الخيار ${toAr(i + 1)}">
+        : `<li class="opt-row">${mark(i, i)}<input class="plain-in" data-opt="${i}" value="${esc(o.label)}" aria-label="الخيار ${toAr(i + 1)}">
           ${it.branch && T.branch && multiSec ? `<span class="select-wrap"><select class="input select go-sel" data-go="${i}" aria-label="الانتقال بعد هذا الخيار">${secOptions(o.go || "", sec.id)}</select>${icon("caret", 14)}</span>` : ""}
           ${it.options.length > 1 ? `<button class="icon-btn" type="button" data-rmopt="${i}" aria-label="حذف الخيار">${icon("close", 18)}</button>` : ""}</li>`).join("")}
-        ${it.other && !inKey ? `<li class="opt-row">${mark(it.options.length)}<span class="plain-in" style="color:var(--muted);border:0">${S.OTHER}…</span>
+        ${it.other && !inKey ? `<li class="opt-row">${mark(it.options.length, "other")}<span class="plain-in" style="color:var(--muted);border:0">${S.OTHER}…</span>
           ${it.branch && T.branch && multiSec ? `<span class="select-wrap"><select class="input select go-sel" data-othergo aria-label="الانتقال بعد أخرى">${secOptions(it.otherGo || "", sec.id)}</select>${icon("caret", 14)}</span>` : ""}
           <button class="icon-btn" type="button" data-rmother aria-label="حذف خيار أخرى">${icon("close", 18)}</button></li>` : ""}
       </ul>
@@ -632,7 +634,7 @@
     if (it.type === type) return;
     const fresh = S.newItem(type);
     const keep = { id: it.id, title: it.title, description: it.description, required: TYPES[type].q ? it.required : false };
-    if (TYPES[type].choice && TYPES[it.type].choice) { keep.options = it.options; keep.other = type !== "dropdown" && it.other; keep.shuffle = it.shuffle; keep.branch = it.branch; keep.otherGo = it.otherGo; }
+    if (TYPES[type].choice && TYPES[it.type].choice) { keep.options = it.options; keep.other = type !== "dropdown" && it.other; keep.shuffle = it.shuffle; keep.branch = it.branch; keep.otherGo = it.otherGo; if (type !== "dropdown") { keep.optStyle = it.optStyle; keep.optIcon = it.optIcon; keep.otherIcon = it.otherIcon; } }
     if (TYPES[type].choice && TYPES[it.type].grid) keep.options = it.cols.map((c) => ({ label: c.label }));
     if (TYPES[type].grid && TYPES[it.type].choice) keep.cols = it.options.map((o) => ({ label: o.label }));
     if (TYPES[type].grid && TYPES[it.type].grid) { keep.rows = it.rows; keep.cols = it.cols; }
@@ -656,6 +658,12 @@
       markDirty(); renderQuestions();
     } });
     if (T.branch) items.push({ id: "branch", label: multi ? "الانتقال إلى قسم حسب الإجابة" : "الانتقال حسب الإجابة (أضف قسما أولا)", check: true, on: !!it.branch, fn: () => { if (!multi) return toast("أضف قسما ثانيا أولا من شريط الإضافة"); it.branch = !it.branch; markDirty(); renderQuestions(); } });
+    if (T.choice && it.type !== "dropdown") {
+      const setStyle = (v) => () => { if (v) it.optStyle = v; else delete it.optStyle; markDirty(); renderQuestions(); };
+      items.push({ id: "st-letters", label: "الخيارات بالحروف", check: true, on: !it.optStyle, fn: setStyle("") });
+      items.push({ id: "st-icons", label: "الخيارات بالأيقونات", check: true, on: it.optStyle === "icons", fn: setStyle("icons") });
+      items.push({ id: "st-none", label: "الخيارات بلا رموز", check: true, on: it.optStyle === "none", fn: setStyle("none") });
+    }
     if (T.choice || T.grid) items.push({ id: "shuffle", label: T.grid ? "ترتيب الصفوف عشوائيا" : "ترتيب الخيارات عشوائيا", check: true, on: !!it.shuffle, fn: () => { it.shuffle = !it.shuffle; markDirty(); renderQuestions(); } });
     items.push({ id: "cond", label: "الإظهار حسب إجابة سابقة", check: true, on: !!it.showIf, fn: () => { if (it.showIf) delete it.showIf; else it.showIf = { item: "", value: "" }; markDirty(); renderQuestions(); } });
     if (user.role === "مدير") items.push({ id: "lock", label: "جزء رسمي ثابت (لا يعدله إلا المدير)", check: true, on: !!it.locked, fn: () => { it.locked = !it.locked; markDirty(); renderQuestions(); } });
@@ -665,6 +673,15 @@
     items.push({ id: "down", label: "نقل لأسفل", icon: "down", fn: () => moveItem(it.id, 1) });
     if (multi) cur.survey.sections.forEach((x, i) => { if (x.id !== loc.sec.id) items.push({ id: "to" + i, label: "نقل إلى القسم " + toAr(i + 1), icon: "section", fn: () => { loc.sec.items.splice(loc.ii, 1); x.items.push(it); markDirty(); renderQuestions(); } }); });
     openMenu(anchor, items);
+  }
+  // اختيار أيقونة خيار: شبكة أيقونات، وزر يجعلها لكل الخيارات
+  function iconMenu(anchor, it, which) {
+    const isOther = which === "other", o = isOther ? null : it.options[+which];
+    const cur = isOther ? (it.otherIcon || "edit") : (o.icon || it.optIcon || "star");
+    const set = (name) => { if (isOther) it.otherIcon = name; else o.icon = name; markDirty(); renderQuestions(); };
+    const items = U.OPT_ICONS.map(([name, label]) => ({ id: "ic-" + name, label, icon: name, on: name === cur, fn: () => set(name) }));
+    if (!isOther && it.options.length > 1) items.push("-", { id: "ic-all", wide: true, icon: cur, label: "نفس الأيقونة لكل الخيارات", fn: () => { it.optIcon = cur; it.options.forEach((x) => delete x.icon); markDirty(); renderQuestions(); } });
+    openMenu(anchor, items, "icon-grid");
   }
   function moveItem(id, dir) {
     const loc = locate(id), secs = cur.survey.sections;
@@ -810,6 +827,7 @@
     if (d.dup !== undefined) return dupItem(id);
     if (d.addopt !== undefined) { it.options.push({ label: "الخيار " + toAr(it.options.length + 1) }); markDirty(); return renderQuestions(`[data-item="${id}"] [data-opt="${it.options.length - 1}"]`); }
     if (d.addother !== undefined) { it.other = true; markDirty(); return renderQuestions(); }
+    if (d.opticon !== undefined) return iconMenu(b, it, d.opticon);
     if (d.rmother !== undefined) { it.other = false; delete it.otherGo; markDirty(); return renderQuestions(); }
     if (d.rmopt) { const o = it.options.splice(+d.rmopt, 1)[0]; if (it.quiz && it.quiz.key) it.quiz.key = it.quiz.key.filter((k) => k !== o.label); markDirty(); return renderQuestions(); }
     if (d.addrow !== undefined) { it.rows.push({ id: S.uid(6), label: "الصف " + toAr(it.rows.length + 1) }); markDirty(); return renderQuestions(`[data-item="${id}"] [data-row="${it.rows.length - 1}"]`); }

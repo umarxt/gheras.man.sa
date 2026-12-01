@@ -384,16 +384,18 @@ body::before { content: ""; position: fixed; inset: 0 0 auto; height: env(safe-a
 }
 
 /* خريطة أسئلة المحور */
-.qmap { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 18px; }
-.qmap button {
-  width: 30px; height: 30px; border-radius: 50%; border: 0; cursor: pointer; padding: 0;
-  background: var(--well); color: var(--muted); font-size: 12px;
-  box-shadow: var(--inset);
-  transition: background-color .3s, color .3s, transform .2s, box-shadow .3s;
+.qmap { margin-top: 20px; max-width: 520px; }
+.qtrack { display: flex; gap: 5px; }
+.qtrack button {
+  flex: 1; height: 7px; min-width: 10px; border: 0; padding: 0; cursor: pointer; border-radius: 99px;
+  background: var(--line-soft); box-shadow: var(--inset);
+  transition: background-color .45s var(--ease), box-shadow .3s, transform .2s;
 }
-.qmap button:hover { transform: translateY(-1px); }
-.qmap button.done { background: var(--accent); color: var(--accent-ink); box-shadow: var(--knob); }
-.qmap button.bad { box-shadow: 0 0 0 2px var(--danger); }
+.qtrack button:hover { transform: scaleY(1.5); }
+.qtrack button.done { background: var(--accent); box-shadow: none; }
+.qtrack button.bad { background: var(--danger); box-shadow: none; }
+.qcount { display: block; margin-top: 10px; font-size: 14px; color: var(--muted); transition: color .3s; }
+.qcount.full { color: var(--accent); }
 
 .safety-note {
   display: flex; gap: 12px; align-items: flex-start;

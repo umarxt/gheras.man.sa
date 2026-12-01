@@ -229,7 +229,9 @@
           <p class="eyebrow">${multi ? `القسم ${toAr(idx + 1)} من ${toAr(secs.length)}` : esc(survey.kicker || "استبانة")}</p>
           <h1>${esc(sec.title || survey.title)}</h1>
           ${sec.description || (idx === 0 && survey.description) ? `<p class="lead">${esc(sec.description || survey.description)}</p>` : ""}
-          ${qItems.length > 1 ? `<nav class="qmap" aria-label="أسئلة القسم">${qItems.map((it, k) => `<button type="button" data-jump="${it.id}" class="${S.isEmpty(it, valueOf(it)) ? "" : "done"}" aria-label="السؤال ${toAr(k + 1)}">${toAr(k + 1)}</button>`).join("")}</nav>` : ""}
+          ${qItems.length > 1 ? `<nav class="qmap" aria-label="تقدم الإجابة في هذا القسم">
+            <div class="qtrack">${qItems.map((it, k) => `<button type="button" data-jump="${it.id}" class="${S.isEmpty(it, valueOf(it)) ? "" : "done"}" title="${esc(it.title || "")}" aria-label="السؤال ${toAr(k + 1)}"></button>`).join("")}</div>
+            <span class="qcount" id="qCount" aria-live="polite"></span></nav>` : ""}
         </div>
         ${multi ? `<div class="axis-num" aria-hidden="true">${toAr(idx + 1)}</div>` : ""}
       </div>
@@ -247,8 +249,17 @@
     </div>`;
     $("#prevBtn").style.visibility = st.hist.length ? "visible" : "hidden";
     if (sett().showProgress !== false) $("#progressFill").style.width = ((idx + 1) / secs.length) * 100 + "%";
+    updateCount();
     updateDock();
     window.scrollTo({ top: 0 });
+  }
+  // خط الاكتمال أعلى القسم: كم سؤالا أجيب عنه
+  function updateCount() {
+    const all = document.querySelectorAll(".qtrack [data-jump]"), el = $("#qCount");
+    if (!el || !all.length) return;
+    const done = document.querySelectorAll(".qtrack [data-jump].done").length;
+    el.textContent = done === all.length ? "اكتملت الإجابات ✓" : "أجبت عن " + toAr(done) + " من " + toAr(all.length);
+    el.classList.toggle("full", done === all.length);
   }
   function uploadedOf(it) { return it.type === "file" && Array.isArray(st.answers[it.id]) ? st.answers[it.id] : []; }
   function valueOf(it) {
@@ -449,6 +460,7 @@
     const it = S.findItem(survey, id);
     const dot = $(`[data-jump="${CSS.escape(id)}"]`);
     if (dot && it) dot.classList.toggle("done", !S.isEmpty(it, valueOf(it)));
+    updateCount();
     updateDock();
     applyConds();
     saveDraft();
@@ -557,6 +569,7 @@
     showErr(id, "");
     const dot = $(`[data-jump="${CSS.escape(id)}"]`);
     if (dot) dot.classList.toggle("done", !S.isEmpty(it, valueOf(it)));
+    updateCount();
     updateDock();
   }
   function onClick(e) {

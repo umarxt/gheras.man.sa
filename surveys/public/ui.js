@@ -57,8 +57,28 @@
     short: "M4 10h16M4 14h10",
     para: "M4 7h16M4 11h16M4 15h16M4 19h10",
     upload: "M12 16V4m0 0-4.5 4.5M12 4l4.5 4.5M4 15v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3",
-    palette: "M12 21a9 9 0 1 1 9-9c0 2-1.5 3-3 3h-2a2 2 0 0 0-1.5 3.3c.4.5.5 1 .5 1.4 0 .7-1 1.3-3 1.3ZM7.5 11h.01M10 7h.01M14.5 7h.01M17 11h.01"
+    palette: "M12 21a9 9 0 1 1 9-9c0 2-1.5 3-3 3h-2a2 2 0 0 0-1.5 3.3c.4.5.5 1 .5 1.4 0 .7-1 1.3-3 1.3ZM7.5 11h.01M10 7h.01M14.5 7h.01M17 11h.01",
+    // أيقونات الخيارات
+    pin: "M12 21s-6.5-6.2-6.5-11a6.5 6.5 0 0 1 13 0c0 4.8-6.5 11-6.5 11ZM12 12.5a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5Z",
+    home: "M4 11.5 12 5l8 6.5M6.5 10v9.5h11V10M10 19.5v-5h4v5",
+    city: "M4 20V9l5-3v14M9 20V4h7v16M16 9h4v11M3 20h18M12 8h1M12 11.5h1M12 15h1",
+    calstar: "M4 6h16v14H4zM4 10h16M8 3v4M16 3v4M12 12.3l1.1 2.1 2.3.3-1.7 1.6.4 2.3-2.1-1.1-2.1 1.1.4-2.3-1.7-1.6 2.3-.3 1.1-2.1Z",
+    sun: "M12 16a4 4 0 1 0 0-8 4 4 0 0 0 0 8ZM12 2.5v2M12 19.5v2M2.5 12h2M19.5 12h2M5.3 5.3l1.4 1.4M17.3 17.3l1.4 1.4M5.3 18.7l1.4-1.4M17.3 6.7l1.4-1.4",
+    sunset: "M3.5 18h17M7 18a5 5 0 0 1 10 0M12 5v3.5M5.2 9.2l1.6 1.6M18.8 9.2l-1.6 1.6M8.5 21.5h7",
+    moon: "M19.5 14.5A7.5 7.5 0 0 1 9.5 4.5a7.5 7.5 0 1 0 10 10Z",
+    beach: "M12 4a8 8 0 0 1 8 8H4a8 8 0 0 1 8-8ZM12 4v-1M12 12v6.5a2 2 0 0 1-4 0",
+    plane: "M10.5 13.5 3 11l1.5-1.5 7.5 1 4.5-5.5a2 2 0 0 1 2.8 2.8L13.8 12.3l1 7.5-1.5 1.5-2.5-7.5-3.3 3.3.4 2.4-1.2 1.2-1.7-3-3-1.7 1.2-1.2 2.4.4 3.4-3.3Z",
+    users: "M9 11a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7ZM2.5 20a6.5 6.5 0 0 1 13 0M16 4.3a3.5 3.5 0 0 1 0 6.4M18 14a6.5 6.5 0 0 1 3.5 6",
+    child: "M12 8a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5ZM8 11.5l4-1.5 4 1.5M12 10v5.5M12 15.5l-3 5M12 15.5l3 5",
+    book: "M4 5h6a2 2 0 0 1 2 2v13a2 2 0 0 0-2-2H4zM20 5h-6a2 2 0 0 0-2 2v13a2 2 0 0 1 2-2h6z",
+    smile: "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18ZM8.5 14a4 4 0 0 0 7 0M9 9.5h.01M15 9.5h.01",
+    spark: "M12 3v4M12 17v4M3 12h4M17 12h4M6.3 6.3l2.5 2.5M15.2 15.2l2.5 2.5M6.3 17.7l2.5-2.5M15.2 8.8l2.5-2.5"
   };
+  // الأيقونات التي يختار منها المصمم لخيارات السؤال
+  const OPT_ICONS = [["pin", "موقع"], ["home", "منزل"], ["city", "مدينة"], ["calstar", "نهاية الأسبوع"], ["calendar", "تاريخ"], ["clock", "وقت"],
+    ["sun", "نهار"], ["sunset", "عصر"], ["moon", "مساء"], ["beach", "إجازة"], ["plane", "سفر"], ["users", "عائلة"],
+    ["child", "طفل"], ["user", "شخص"], ["book", "تعليم"], ["star", "نجمة"], ["heart", "قلب"], ["smile", "رضا"],
+    ["spark", "فكرة"], ["check", "نعم"], ["close", "لا"], ["quiz", "غير متأكد"], ["chat", "رأي"], ["edit", "أخرى"]];
   const icon = (name, size = 20) => `<svg class="ic" width="${size}" height="${size}" viewBox="0 0 24 24" aria-hidden="true"><path d="${P[name] || P.plus}"/></svg>`;
   const TYPE_ICON = { short: "short", paragraph: "para", radio: "radio", checkbox: "box", dropdown: "caret", scale: "scale", rating: "star", grid: "grid", checkgrid: "grid", date: "calendar", time: "clock", file: "upload", text: "text", image: "image", video: "video", download: "download" };
 
@@ -140,16 +160,21 @@
         const cur = (a && a.c) || [];
         let opts = (it.options || []).map((o, i) => ({ o, i }));
         if (it.shuffle) opts = shuffle(opts, ctx.seed + n);
+        // شكل رمز الخيار: حروف (الأصل)، أو أيقونة لكل خيار، أو بلا رمز
+        const badge = (ic, k) => it.optStyle === "none" ? ""
+          : it.optStyle === "icons" ? `<span class="opt-letter has-icon">${icon(ic || it.optIcon || "star", 20)}</span>`
+          : `<span class="opt-letter">${multi ? icon("check", 18) : letter(k)}</span>`;
+        const cls = `opt ${multi ? "multi" : ""} ${it.optStyle === "none" ? "no-badge" : ""}`;
         const rows = opts.map(({ o }, k) => {
           const on = cur.includes(o.label);
-          return `<li><label class="opt ${multi ? "multi" : ""} ${on ? "checked" : ""}">
+          return `<li><label class="${cls} ${on ? "checked" : ""}">
             <input type="${multi ? "checkbox" : "radio"}" name="c_${n}" value="${esc(o.label)}" data-c="${n}" ${on ? "checked" : ""}>
-            <span class="opt-letter">${multi ? icon("check", 18) : letter(k)}</span><span class="opt-text">${esc(o.label)}</span></label></li>`;
+            ${badge(o.icon, k)}<span class="opt-text">${esc(o.label)}</span></label></li>`;
         });
         const oOn = !!(a && a.o != null);
-        if (it.other) rows.push(`<li><label class="opt ${multi ? "multi" : ""} ${oOn ? "checked" : ""}">
+        if (it.other) rows.push(`<li><label class="${cls} ${oOn ? "checked" : ""}">
             <input type="${multi ? "checkbox" : "radio"}" name="c_${n}" value="__other" data-c="${n}" ${oOn ? "checked" : ""}>
-            <span class="opt-letter">${multi ? icon("check", 18) : letter(opts.length)}</span><span class="opt-text">${S.OTHER}</span></label></li>`);
+            ${badge(it.otherIcon || "edit", opts.length)}<span class="opt-text">${S.OTHER}</span></label></li>`);
         body = `<ul class="opts" role="${multi ? "group" : "radiogroup"}" aria-labelledby="t_${n}">${rows.join("")}</ul>
           ${it.other ? `<div class="extra ${oOn ? "open" : ""}" data-other="${n}"><div><div class="extra-in">
             <input class="input" data-o="${n}" placeholder="اكتب إجابتك" value="${esc((a && a.o) || "")}" aria-label="إجابة أخرى"></div></div></div>` : ""}`;
@@ -324,5 +349,5 @@
     } catch (e) { return toAr(d.toISOString().slice(0, 10)); }
   }
 
-  window.GUI = { esc, toAr, icon, TYPE_ICON, letter, mediaSrc, youtubeId, downloadUrl, shuffle, itemHTML, filesHTML, summaryHTML, bars, modal, confirmBox, copy, formUrl, fmtDate };
+  window.GUI = { esc, toAr, icon, OPT_ICONS, TYPE_ICON, letter, mediaSrc, youtubeId, downloadUrl, shuffle, itemHTML, filesHTML, summaryHTML, bars, modal, confirmBox, copy, formUrl, fmtDate };
 })();
