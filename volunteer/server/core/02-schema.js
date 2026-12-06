@@ -94,7 +94,7 @@ const TABLES = {
   roles: { name: 'الأدوار', pk: 'id', cols: [
     ['id', 'المعرف'], ['projectId', 'المشروع'], ['order', 'الترتيب'], ['title', 'الدور'], ['count', 'العدد'], ['hours', 'الساعات خلال البرنامج'],
     ['tasks', 'المهام'], ['transport', 'تكلفة النقل'], ['meal', 'تكلفة الإعاشة'], ['costBasis', 'أساس التكلفة'], ['childContact', 'تعامل مباشر مع الأطفال'],
-    ['updated', 'آخر تحديث']
+    ['updated', 'آخر تحديث'], ['hourRate', 'أجر الساعة']
   ] },
   tasks: { name: 'المهام الطارئة', pk: 'id', cols: [
     ['id', 'المعرف'], ['projectId', 'المشروع'], ['title', 'المهمة'], ['date', 'التاريخ'], ['timeFrom', 'من'], ['timeTo', 'إلى'], ['hours', 'الساعات'],

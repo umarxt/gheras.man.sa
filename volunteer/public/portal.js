@@ -16,6 +16,8 @@
     const mine = !A.isAdmin() && (A.me().roles.includes("pm") || A.me().roles.includes("deputy"));
     loading(mine ? "مشاريعي" : "المشاريع");
     try { LIST = await A.call("projects"); } catch (e) { K.toast(e.message); return; }
+    LIST.pendingTasks = [];
+    if (A.isAdmin()) { try { LIST.pendingTasks = (await A.call("tasks")).tasks; } catch (e) {} }
     drawList(mine);
   }
   function drawList(mine) {
@@ -25,10 +27,15 @@
     const lead = mine ? "أضف مشروعك بأدواره وساعات أيامه، ثم اطلب تنفيذه من الإدارة" : "مشاريع المتطوعين وأدوارها وتعميدها";
     $("#view").innerHTML = `<div class="wrap step">${A.hero(A.isAdmin() ? "لوحة الإدارة" : "البوابة", mine ? "مشاريعي" : "المشاريع", lead, n(PS.SUBMITTED) || null)}
       <div class="stat-row" role="group" aria-label="تصفية حسب الحالة">${stats.map(([s, t, c]) => `<button class="stat" type="button" data-pf="${esc(s)}" aria-pressed="${PF === s}" style="--c:${c}"><b>${toAr(n(s))}</b><span>${t}</span></button>`).join("")}</div>
+      ${(LIST.pendingTasks || []).length ? `<div class="card"><h2 class="card-title">مهام طارئة بانتظار اعتمادك</h2><div class="task-list">${LIST.pendingTasks.map((t) => taskRow(t, true, (all.find((p) => p.id === t.projectId) || {}).name)).join("")}</div></div>` : ""}
       ${LIST.canCreate ? `<div class="pj-actions"><button class="btn btn-primary btn-icon" type="button" id="pjNew">${ic.plus}مشروع جديد</button></div>` : ""}
       <div class="pj-list">${list.map(card).join("") || `<p class="empty">${all.length ? "لا نتائج مطابقة" : mine ? "لا توجد مشاريع بعد. ابدأ بمشروع جديد، أو انتظر تعيينك من الإدارة." : "لا توجد مشاريع بعد"}</p>`}</div></div>`;
     $(".stat-row").onclick = (e) => { const b = e.target.closest("[data-pf]"); if (!b) return; PF = b.dataset.pf; drawList(mine); };
-    $("#view").onclick = (e) => { const b = e.target.closest("[data-pj]"); if (b) openProject(b.dataset.pj); };
+    $("#view").onclick = (e) => {
+      const td = e.target.closest("[data-task]");
+      if (td) { decideTask(td.dataset.task, td.dataset.d, td, () => viewProjects()); return; }
+      const b = e.target.closest("[data-pj]"); if (b) openProject(b.dataset.pj);
+    };
     if ($("#pjNew")) $("#pjNew").onclick = () => A.editProject(null, { gherasPrograms: LIST.gherasPrograms, back: () => A.go("projects") });
   }
   function card(p) {
@@ -51,6 +58,8 @@
     $("#dock").hidden = true; $("#view").onclick = null;
     loading("المشروع");
     try { G = await A.call("projectGet", { id }); } catch (e) { K.toast(e.message); A.go("projects"); return; }
+    G.tasks = [];
+    if ((G.can.staff || G.can.admin) && G.project.projStatus === PS.APPROVED) { try { G.tasks = (await A.call("tasks", { projectId: id })).tasks; } catch (e) {} }
     drawProject();
     window.scrollTo(0, 0);
   }
@@ -68,7 +77,7 @@
     if (c.manage && (A.me().roles.includes("pm") || c.admin)) acts.push(`<button class="btn btn-ghost btn-icon" type="button" data-act="clone">${ic.copy}نسخ كمشروع جديد</button>`);
     if (c.admin && st === PS.APPROVED) acts.push(`<button class="btn btn-ghost" type="button" data-act="close">إنهاء المشروع</button>`);
     if (c.admin && st === PS.CLOSED) acts.push(`<button class="btn btn-ghost" type="button" data-act="reopen">إعادة فتح</button>`);
-    const roleRows = G.roles.map((r) => `<tr><td>${esc(r.title)}${r.tasks ? `<small>${esc(r.tasks)}</small>` : ""}</td><td>${toAr(r.taken || 0)} من ${toAr(r.count)}</td><td>${toAr(r.hours)}</td>
+    const roleRows = G.roles.map((r) => `<tr><td>${esc(r.title)}${r.tasks ? `<small>${esc(r.tasks)}</small>` : ""}${r.hourRate ? `<small>أجر الساعة ${money(r.hourRate)}</small>` : ""}</td><td>${toAr(r.taken || 0)} من ${toAr(r.count)}</td><td>${toAr(r.hours)}</td>
       <td>${money(r.transport)}${r.transport ? `<small>${BASIS[r.costBasis] || ""}</small>` : ""}</td><td>${money(r.meal)}${r.meal ? `<small>${BASIS[r.costBasis] || ""}</small>` : ""}</td><td>${r.childContact ? '<span class="chip warn">نعم</span>' : "لا"}</td></tr>`).join("");
     const regRows = (G.regs || []).map((r) => `<button class="reg-row" type="button" data-reg="${esc(r.regId)}"><span><span class="nm">${esc(r.name)}</span><small><bdi dir="ltr">${esc(r.regId)}</bdi> — ${esc(r.nationality)}</small></span>
       <span class="pg">${esc(r.roleTitle || "")}</span><span class="dt"><small>${T.fmtDate(r.created)}</small></span><span class="st" data-s="${esc(r.status)}">${esc(r.status)}</span></button>`).join("");
@@ -96,14 +105,58 @@
         ${kv("الفئة", esc(p.gender))}
       </dl>${p.desc ? `<p style="margin:14px 0 0">${esc(p.desc)}</p>` : ""}</div>
       <div class="card"><h2 class="card-title">الأدوار</h2>${G.roles.length ? `<div class="table-wrap"><table class="role-table"><thead><tr><th>الدور</th><th>المسجلون</th><th>الساعات</th><th>النقل</th><th>الإعاشة</th><th>مع الأطفال</th></tr></thead><tbody>${roleRows}</tbody></table></div>` : '<p class="hint">لا توجد أدوار بعد</p>'}</div>
-      ${c.staff || c.admin ? `<div class="card"><h2 class="card-title">المتطوعون</h2><div class="reg-list" id="pjRegs">${regRows || `<p class="empty">${st === PS.APPROVED ? "لا تسجيلات بعد. أرسل رابط الدعوة." : "تبدأ التسجيلات بعد التعميد."}</p>`}</div></div>` : ""}
+      ${c.staff || c.admin ? `<div class="card"><h2 class="card-title">المتطوعون</h2>${regSummary()}<div class="reg-list" id="pjRegs">${regRows || `<p class="empty">${st === PS.APPROVED ? "لا تسجيلات بعد. أرسل رابط الدعوة." : "تبدأ التسجيلات بعد التعميد."}</p>`}</div></div>` : ""}
+      ${(c.staff || c.admin) && st === PS.APPROVED ? `<div class="card"><h2 class="card-title">المهام الطارئة</h2><p class="hint" style="margin:-10px 0 12px">مهمة خارج ساعات الأيام: تضاف قبل موعدها ولو في نفس اليوم، بمبرر، وتعتمدها الإدارة قبل أن تُحتسب.</p>
+        ${c.staff ? `<div class="pj-actions"><button class="btn btn-line btn-icon" type="button" data-act="task">${ic.plus}طلب مهمة طارئة</button></div>` : ""}
+        <div class="task-list">${(G.tasks || []).map((t) => taskRow(t, c.admin && t.status === TS.PENDING)).join("") || '<p class="empty">لا توجد مهام طارئة</p>'}</div></div>` : ""}
     </div>`;
     $("#view").onclick = onProjectClick;
+  }
+  function regSummary() {
+    const regs = G.regs || [], n = (s) => regs.filter((r) => r.status === s).length;
+    const pm = n("بانتظار مدير المشروع"), asg = n("مسكّن بانتظار الإرسال");
+    if (!pm && !asg) return "";
+    return `<div class="invite-box" style="margin:-4px 0 14px">${pm ? `<span class="chip warn">${toAr(pm)} بانتظار موافقتك وتسكينك</span>` : ""}${asg ? `<span class="chip">${toAr(asg)} مسكّن بانتظار الإرسال</span><span class="grow"></span>${G.can.staff ? `<button class="btn btn-primary btn-sm" type="button" data-act="sendAll">أرسل المسكّنين للتعميد (${toAr(asg)})</button>` : ""}` : ""}</div>`;
+  }
+  // ——— المهام الطارئة ———
+  const TS = { PENDING: "بانتظار الاعتماد", APPROVED: "معتمدة", REJECTED: "مرفوضة" };
+  function taskRow(t, decide, projName) {
+    const cls = t.status === TS.APPROVED ? "ok" : t.status === TS.REJECTED ? "bad" : "wait";
+    return `<div class="task-row"><div><strong>${esc(t.title)}</strong>${projName ? ` <small>— ${esc(projName)}</small>` : ""}
+      <small>${esc(T.fmtDate(t.date))}، من ${esc(T.fmtTime(t.timeFrom))} إلى ${esc(T.fmtTime(t.timeTo))} (${toAr(t.hours)} ساعة) — ${toAr((t.regs || []).length)} متطوع</small>
+      <small>المبرر: ${esc(t.reason || "")}</small><small>طلبها ${esc(t.requestedBy || "")} ${A.fmtDT(t.requestedAt)}${t.decidedBy ? ` — ${esc(t.status)} من ${esc(t.decidedBy)}` : ""}${t.note ? `: ${esc(t.note)}` : ""}</small></div>
+      <div class="task-end"><span class="st-chip ${cls}">${esc(t.status)}</span>${decide ? `<button class="btn btn-ok btn-sm" type="button" data-task="${esc(t.id)}" data-d="approve">اعتماد</button><button class="btn btn-ghost btn-sm" type="button" data-task="${esc(t.id)}" data-d="reject">رفض</button>` : ""}</div></div>`;
+  }
+  function decideTask(id, d, b, done) {
+    const go = async (note) => { b.disabled = true; try { await A.call("taskDecide", { id, decision: d, note: note || "" }); K.toast(d === "approve" ? "اعتُمدت المهمة ووصل مدير المشروع تنبيه" : "رُفضت المهمة", 4000); done(); } catch (x) { K.toast(x.message, 5000); b.disabled = false; } };
+    if (d === "reject") noteBox("رفض المهمة الطارئة", "سبب الرفض", go); else go("");
+  }
+  function taskForm() {
+    const ok = (G.regs || []).filter((r) => r.status === "معتمد");
+    if (!ok.length) { K.toast("لا يوجد متطوعون معتمدون في المشروع بعد"); return; }
+    const today = new Date(Date.now() + 3 * 3600e3).toISOString().slice(0, 10);
+    A.modal("طلب مهمة طارئة", `<div class="grid">
+      ${A.fld("tkTitle", "المهمة", '<input class="input" id="tkTitle" placeholder="مثال: تجهيز القاعة قبل الحفل">')}
+      <div class="grid grid-3">${A.fld("tkDate", "التاريخ", `<input class="input" id="tkDate" type="date" min="${today}" value="${today}">`)}${A.fld("tkFrom", "من الساعة", '<input class="input" id="tkFrom" type="time" value="16:00">')}${A.fld("tkHours", "عدد الساعات", '<input class="input" id="tkHours" inputmode="decimal" dir="ltr" value="2">')}</div>
+      ${A.fld("tkReason", "المبرر", '<textarea class="textarea" id="tkReason" placeholder="لماذا تحتاج هذه المهمة خارج ساعات الأيام؟"></textarea>')}
+      <div class="field"><span class="field-label">المتطوعون</span><div class="chk-grid">${ok.map((r) => `<label class="agree"><input type="checkbox" value="${esc(r.regId)}" data-tkreg><span class="box" aria-hidden="true">${ic.tick}</span><span>${esc(r.name)}<small style="display:block;color:var(--muted)">${esc(r.roleTitle || "")}</small></span></label>`).join("")}</div></div>
+    </div>`, `<button class="btn btn-ghost" type="button" data-close>إلغاء</button><span class="grow"></span><button class="btn btn-primary" type="button" id="tkGo">أرسل للاعتماد</button>`);
+    $("#modalBody").onchange = (e) => { const l = e.target.closest(".agree"); if (l) l.classList.toggle("checked", e.target.checked); };
+    $("#tkGo").onclick = async (e) => {
+      const task = { title: $("#tkTitle").value.trim(), date: $("#tkDate").value, timeFrom: $("#tkFrom").value, hours: T.toEn($("#tkHours").value), reason: $("#tkReason").value.trim(), regIds: $$("[data-tkreg]:checked").map((x) => x.value) };
+      if (!task.title || !task.reason) { K.toast("اكتب المهمة والمبرر"); return; }
+      if (!task.regIds.length) { K.toast("اختر المتطوعين"); return; }
+      e.target.disabled = true;
+      try { await A.call("taskRequest", { projectId: G.project.id, task }); A.closeModal(); K.toast("أُرسلت المهمة للإدارة للاعتماد", 4000); openProject(G.project.id); }
+      catch (x) { K.toast(x.message, 5000); e.target.disabled = false; }
+    };
   }
   async function onProjectClick(e) {
     const b = e.target.closest("[data-act]");
     const rr = e.target.closest("[data-reg]");
     if (rr && A.open.reg) { A.open.reg(rr.dataset.reg, G); return; }
+    const td = e.target.closest("[data-task]");
+    if (td) { decideTask(td.dataset.task, td.dataset.d, td, () => openProject(G.project.id)); return; }
     if (!b) return;
     const p = G.project, act = b.dataset.act;
     const busy = async (fn, ok) => { b.disabled = true; try { const r = await fn(); if (ok) K.toast(typeof ok === "function" ? ok(r) : ok, 4500); await openProject(p.id); } catch (x) { K.toast(x.message, 5000); b.disabled = false; } };
@@ -119,6 +172,8 @@
     else if (act === "reopen") busy(() => A.call("projectClose", { id: p.id, reopen: true }), "أُعيد فتح المشروع");
     else if (act === "manager") pickPerson("اختر مدير المشروع", "من أسماء المنصة (المتطوعين والحسابات)", (pick) => busy(() => A.call("projectSetManager", { id: p.id, pick }), "عُيّن مدير المشروع ووصله تنبيه"));
     else if (act === "deputy") pickPerson("اختر نائبك", "من أسماء المنصة (المتطوعين والحسابات)", (pick) => busy(() => A.call("projectSetDeputy", { id: p.id, pick }), "اختير النائب ووصله تنبيه"));
+    else if (act === "task") taskForm();
+    else if (act === "sendAll") confirmBox("إرسال التسكين للتعميد", "يُرسل كل المسكّنين بانتظار الإرسال إلى الإدارة للتعميد، ويصل كل متطوع تنبيه.", "أرسل", () => busy(() => A.call("pmSend", { projectId: p.id }), (r) => `أُرسل ${toAr(r.sent)} للتعميد`));
     else if (act === "nodeputy") busy(() => A.call("projectSetDeputy", { id: p.id, pick: null }), "أُزيل النائب");
   }
 

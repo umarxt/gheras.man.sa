@@ -128,7 +128,7 @@
     $("#fp").addEventListener("change", (e) => { F.program = e.target.value; drawRegs(); });
     $("#fn").addEventListener("change", (e) => { F.nat = e.target.value; drawRegs(); });
     $(".stat-row").addEventListener("click", (e) => { const b = e.target.closest("[data-st]"); if (!b) return; F.status = b.dataset.st; $$(".stat").forEach((x) => x.setAttribute("aria-pressed", x === b)); drawRegs(); });
-    $("#regList").addEventListener("click", (e) => { const b = e.target.closest("[data-reg]"); if (b) openReg(b.dataset.reg); });
+    $("#regList").addEventListener("click", (e) => { const b = e.target.closest("[data-reg]"); if (b) openReg(b.dataset.reg, null); });
   }
   function drawRegs() {
     const q = T.toEn(F.q.trim()).toLowerCase();
@@ -158,11 +158,19 @@
   $("#modal").addEventListener("click", (e) => { if (e.target.closest("[data-close]")) closeModal(); });
   document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !$("#modal").hidden) closeModal(); });
 
-  let cur = null;
-  async function openReg(regId) {
+  let cur = null, regFrom = null, regCtx = null; // regFrom: صفحة المشروع التي فُتح منها، regCtx: مشروع التسجيل (لأدواره)
+  // بعد أي إجراء: من صفحة المشروع نرجع لها، ومن قائمة التسجيلات نحدّثها
+  async function afterRegChange() {
+    const g = regFrom;
+    if (g && ADM.open.project) { closeModal(); ADM.open.project(g.project.id); return; }
+    await reload(); closeModal(); viewRegs();
+  }
+  async function openReg(regId, g) {
+    if (g !== undefined) { regFrom = g || null; regCtx = regFrom; }
     modal("…", '<p class="empty">جار التحميل…</p>');
     let d; try { d = await call("regDetail", { regId }); } catch (e) { closeModal(); K.toast(e.message); return; }
     cur = d;
+    if (d.reg.roleId && (!regCtx || regCtx.project.id !== d.reg.programId)) { try { regCtx = await call("projectGet", { id: d.reg.programId }); } catch (e) { regCtx = null; } }
     const r = d.reg, p = d.program || {}, per = r.person || {};
     const kv = (rows) => `<dl class="kv">${rows.filter((x) => x[1] !== "" && x[1] != null).map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join("")}</dl>`;
     const pf = T.PERSON_FIELDS.map((f) => [f.label, f.k === "nationality" ? esc(T.nationalityText(per)) : f.k === "birthDate" ? T.fmtDate(per.birthDate) : (f.k === "phone" || f.k === "nationalId" || f.k === "email" ? `<bdi dir="ltr">${esc(per[f.k] || "")}</bdi>` : esc(per[f.k] || ""))]);
@@ -176,8 +184,11 @@
     if (r.status === S_.REJECTED && r.reason) notes.push(`<div class="note-box bad"><strong>سبب الرفض</strong>${esc(r.reason)}</div>`);
     if (r.status === S_.APPROVED) notes.push(`<div class="note-box" style="border-color:var(--green)"><strong>اعتمده</strong>${esc(r.approvedBy)} — ${fmtDT(r.approvedAt)}</div>`);
     if (r.employerRequired && !r.hasEmployer) notes.push(`<div class="note-box"><strong>صاحب العمل</strong>لم يوقّع صاحب العمل بعد${r.employerPhone ? ` — جواله <bdi dir="ltr">${esc(r.employerPhone)}</bdi>` : ""}${r.employerLink ? `<div class="row-actions" style="margin-top:10px"><button class="btn btn-line btn-sm" type="button" id="copyEmpLink">نسخ رابط التوقيع</button><a class="btn btn-ok btn-sm" target="_blank" rel="noopener" href="https://wa.me/966${esc(String(r.employerPhone || "").replace(/^0/, ""))}?text=${encodeURIComponent("السلام عليكم، رابط التوقيع على ميثاق تطوع " + (per.name || r.name) + " لدى جمعية غراس لتنمية الطفل: " + r.employerLink)}">أرسله من واتسابك</a></div>` : ""}</div>`);
+    if (r.guardianRequired && !r.guardianSignedAt) notes.push(`<div class="note-box"><strong>ولي الأمر</strong>عمر المتطوع ${toAr(r.age || 0)} سنة، ولم يوقّع ولي أمره ${esc(r.guardianName || "")} بعد${r.guardianPhone ? ` — جواله <bdi dir="ltr">${esc(r.guardianPhone)}</bdi>` : ""}${r.guardianLink ? `<div class="row-actions" style="margin-top:10px"><button class="btn btn-line btn-sm" type="button" id="copyGuLink">نسخ رابط التوقيع</button></div>` : ""}</div>`);
+    if (r.guardianRequired && r.guardianSignedAt) notes.push(`<div class="note-box" style="border-color:var(--green)"><strong>ولي الأمر</strong>وقّع ${esc(r.guardianName || "")} إلكترونيا — ${fmtDT(r.guardianSignedAt)}</div>`);
     if (r.employerRequired && r.hasEmployer && r.employerSignedAt) notes.push(`<div class="note-box" style="border-color:var(--green)"><strong>صاحب العمل</strong>وقّع إلكترونيا — ${fmtDT(r.employerSignedAt)}</div>`);
-    const body = notes.join("") +
+    const roleSec = r.roleId ? regRoleSection(r, d) : "";
+    const body = notes.join("") + roleSec +
       `<h3 class="sec-title">الوثائق</h3><div class="row-actions">${docs.join("")}</div>` +
       `<h3 class="sec-title">البرنامج</h3>${kv([["البرنامج", esc(r.programName)], ["رقم التسجيل", `<bdi dir="ltr">${esc(r.regId)}</bdi>`], ["تاريخ التسجيل", fmtDT(r.created)], ["توقيع صاحب العمل", r.employerRequired ? "مطلوب" : "غير مطلوب"]])}` +
       `<h3 class="sec-title">بيانات المتطوع</h3>${kv(pf)}` +
@@ -186,12 +197,40 @@
     if (r.status === S_.PENDING) acts = `<button class="btn btn-ok" type="button" id="aApprove">اعتماد</button><button class="btn btn-line" type="button" id="aChanges">طلب تعديل</button><span class="grow"></span><button class="btn btn-danger" type="button" id="aReject">رفض</button>`;
     else if (r.status === S_.EMPLOYER) acts = `<button class="btn btn-line" type="button" id="aChanges">طلب تعديل</button><span class="grow"></span><button class="btn btn-danger" type="button" id="aReject">رفض</button>`;
     else if (r.status === S_.CHANGES) acts = `<span class="grow"></span><button class="btn btn-danger" type="button" id="aReject">رفض</button>`;
+    else if (r.status === S_.PM || r.status === S_.ASSIGNED) acts = `<button class="btn btn-ok" type="button" id="aAssign">${r.status === S_.PM ? "موافقة وتسكين" : "تحديث التسكين"}</button>${r.status === S_.ASSIGNED ? '<button class="btn btn-primary" type="button" id="aSend">أرسل للتعميد</button>' : ""}<button class="btn btn-line" type="button" id="aChanges">طلب تعديل</button><span class="grow"></span><button class="btn btn-danger" type="button" id="aReject">رفض</button>`;
+    else if (r.status === S_.GUARDIAN) acts = `<button class="btn btn-line" type="button" id="aChanges">طلب تعديل</button><span class="grow"></span><button class="btn btn-danger" type="button" id="aReject">رفض</button>`;
+    if (!isAdmin()) acts = acts.replace(/<button class="btn btn-ok" type="button" id="aApprove">اعتماد<\/button>/, "");
     modal(per.name || r.name, body, acts, { extra: `<span class="st" data-s="${esc(r.status)}">${esc(r.status)}</span>` });
     $("#modalBody").addEventListener("click", onFileClick);
     if ($("#copyEmpLink")) $("#copyEmpLink").onclick = () => copyText(r.employerLink, "نُسخ رابط التوقيع");
+    if ($("#copyGuLink")) $("#copyGuLink").onclick = () => copyText(r.guardianLink, "نُسخ رابط توقيع ولي الأمر");
+    if ($("#aAssign")) $("#aAssign").onclick = async (e) => {
+      const roleId = ($("#rgRole") || {}).value || r.roleId, b = e.currentTarget;
+      b.disabled = true;
+      try { const x = await call("pmAssign", { regId: r.regId, roleId }); K.toast(`سُكّن في دور «${x.roleTitle}». أرسله للتعميد متى ما جهزت.`, 4500); openReg(r.regId); }
+      catch (x) { K.toast(x.message, 6000); b.disabled = false; }
+    };
+    if ($("#aSend")) $("#aSend").onclick = async (e) => {
+      const b = e.currentTarget; b.disabled = true;
+      try { await call("pmSend", { projectId: r.programId, regIds: [r.regId] }); K.toast("أُرسل التسكين للإدارة للتعميد، ووصل المتطوع تنبيه", 4500); afterRegChange(); }
+      catch (x) { K.toast(x.message, 6000); b.disabled = false; }
+    };
     if ($("#aApprove")) $("#aApprove").onclick = () => openApprove();
     if ($("#aChanges")) $("#aChanges").onclick = () => askText("طلب تعديل", "اكتب للمتطوع وش المطلوب تعديله. توصله الملاحظة على بريده مع رابط يرجّعه لتسجيله.", "مثال: رقم جوال صاحب العمل غير صحيح، عدّله وأعد الإرسال", "أرسل طلب التعديل", async (t) => { await call("requestChanges", { regId: r.regId, note: t }); return "أُرسل طلب التعديل"; });
     if ($("#aReject")) $("#aReject").onclick = () => askText("رفض التسجيل", "اكتب سبب الرفض. يوصل المتطوع إيميل اعتذار فيه السبب.", "سبب الرفض", "تأكيد الرفض", async (t) => { await call("reject", { regId: r.regId, reason: t }); return "رُفض التسجيل وأُبلغ المتطوع"; }, true);
+  }
+  // الدور ومتطلبات الحماية في نافذة التسجيل (المشاريع)
+  function regRoleSection(r, d) {
+    const roles = regCtx ? regCtx.roles : [], role = d.role || {};
+    const canPick = (r.status === S_.PM || r.status === S_.ASSIGNED) && roles.length;
+    const pr = d.protection, PC = { "مستوفى": "ok", "بانتظار التحقق": "wait", "مرفوض": "bad", "منتهي": "bad" };
+    const left = (x) => Math.max(0, (x.count || 0) - (x.taken || 0) + (x.id === r.roleId ? 1 : 0));
+    return `<h3 class="sec-title">الدور</h3>
+      ${canPick ? `<div class="field"><label for="rgRole">دور التسكين</label><select class="select" id="rgRole">${roles.map((x) => `<option value="${esc(x.id)}" ${x.id === r.roleId ? "selected" : ""} ${!left(x) ? "disabled" : ""}>${esc(x.title)} — متبقي ${toAr(left(x))}${x.childContact ? " — مع الأطفال" : ""}</option>`).join("")}</select></div>`
+        : `<dl class="kv"><div><dt>الدور</dt><dd>${esc(r.roleTitle || role.title || "")}</dd></div>${r.pmBy ? `<div><dt>سكّنه</dt><dd>${esc(r.pmBy)} — ${fmtDT(r.pmAt)}</dd></div>` : ""}${r.code ? `<div><dt>كود المتطوع</dt><dd><bdi dir="ltr">${esc(r.code)}</bdi></dd></div>` : ""}</dl>`}
+      ${pr ? `<div class="note-box ${pr.ok ? "" : "bad"}" style="${pr.ok ? "border-color:var(--green)" : ""}"><strong>متطلبات حماية الطفل${role.childContact ? " (مطلوبة لهذا الدور)" : ""}</strong>
+        <ul class="prot-mini">${pr.items.map((x) => `<li><span>${esc(x.title)}</span><span class="st-chip ${PC[x.status] || ""}">${esc(x.status)}</span></li>`).join("")}</ul>
+        ${!pr.ok && role.childContact ? '<p class="hint" style="margin:8px 0 0">لا يُسكّن في دور فيه تعامل مباشر مع الأطفال قبل استيفائها. يستوفيها المتطوع من صفحة متابعته، وتتحقق الإدارة من المرفقات في تبويب «الحماية».</p>' : ""}</div>` : ""}`;
   }
   function onFileClick(e) {
     const b = e.target.closest("[data-file]"); if (!b || !cur) return;
@@ -215,7 +254,7 @@
     $("#askGo").onclick = async (e) => {
       const t = $("#askT").value.trim(); if (!t) { $("#askT").classList.add("bad"); return; }
       e.target.disabled = true; e.target.textContent = "جار الإرسال…";
-      try { const m = await fn(t); await reload(); closeModal(); viewRegs(); K.toast(m); }
+      try { const m = await fn(t); await afterRegChange(); K.toast(m); }
       catch (x) { K.toast(x.message); e.target.disabled = false; e.target.textContent = btn; }
     };
   }
@@ -334,7 +373,7 @@
   }
   // ——— المشروع (المرحلة الثانية): نفس المحرر مع ساعات الأيام والأدوار والنطاق الجغرافي ———
   let PJ = null; // { g: رد projectGet أو null, back, saved }
-  const ROLE_DEF = () => ({ title: "", count: "", hours: "", tasks: "", transport: "", meal: "", costBasis: "day", childContact: false });
+  const ROLE_DEF = () => ({ title: "", count: "", hours: "", tasks: "", transport: "", meal: "", costBasis: "day", childContact: false, hourRate: "" });
   const COST_BASIS = [["day", "عن كل يوم حضور"], ["hour", "عن كل ساعة"], ["month", "شهريا"], ["program", "للبرنامج كاملا"]];
   function editProject(g, opts) {
     $("#view").onclick = null;
@@ -388,6 +427,7 @@
         ${fld("rlb" + i, "أساس التكلفة", `<select class="select" id="rlb${i}" data-rl="costBasis" data-i="${i}">${COST_BASIS.map(([v, t]) => `<option value="${v}" ${r.costBasis === v ? "selected" : ""}>${t}</option>`).join("")}</select>`)}
         ${fld("rlt" + i, "تكلفة النقل (ريال)", `<input class="input" id="rlt${i}" data-rl="transport" data-i="${i}" inputmode="decimal" dir="ltr" value="${esc(r.transport || "")}">`)}
         ${fld("rlm" + i, "تكلفة الإعاشة (ريال)", `<input class="input" id="rlm${i}" data-rl="meal" data-i="${i}" inputmode="decimal" dir="ltr" value="${esc(r.meal || "")}">`)}
+        ${fld("rlr" + i, "أجر الساعة (ريال)", `<input class="input" id="rlr${i}" data-rl="hourRate" data-i="${i}" inputmode="decimal" dir="ltr" value="${esc(r.hourRate || "")}" placeholder="حسب جدول البرنامج">`, "يُضرب في الساعات المعتمدة في المسير")}
       </div>
       <textarea class="textarea" data-rl="tasks" data-i="${i}" placeholder="مهام الدور" style="min-height:70px;margin-top:10px" aria-label="مهام الدور">${esc(r.tasks)}</textarea>
       <label class="toggle" style="margin-top:10px"><span class="t">تعامل مباشر مع الأطفال<small>لا يُسكّن فيه متطوع حتى يستوفي متطلبات حماية الطفل المعتمدة</small></span><input type="checkbox" data-rl="childContact" data-i="${i}" ${r.childContact ? "checked" : ""}><span class="sw" aria-hidden="true"></span></label>
@@ -599,7 +639,7 @@
         geo: { lat: T.toEn(v("geoLat")), lng: T.toEn(v("geoLng")), radius: T.toEn(v("geoRad")) || 150, label: v("geoLabel") } });
       P.schedule = $$("#pSched .sched-row").filter((r) => $('[data-sd="on"]', r).checked)
         .map((r) => ({ day: +r.dataset.day, from: $('[data-sd="from"]', r).value || "16:00", hours: T.toEn($('[data-sd="hours"]', r).value).replace(/[^\d.]/g, "") }));
-      $$("[data-rl]").forEach((el) => { const r = P.roles[+el.dataset.i], k = el.dataset.rl; if (!r) return; r[k] = k === "childContact" ? el.checked : ["count", "hours", "transport", "meal"].includes(k) ? T.toEn(el.value).replace(/[^\d.]/g, "") : el.value.trim(); });
+      $$("[data-rl]").forEach((el) => { const r = P.roles[+el.dataset.i], k = el.dataset.rl; if (!r) return; r[k] = k === "childContact" ? el.checked : ["count", "hours", "transport", "meal", "hourRate"].includes(k) ? T.toEn(el.value).replace(/[^\d.]/g, "") : el.value.trim(); });
     } else Object.assign(P, {
       name: v("pName"), desc: v("pDesc"), location: v("pLoc"), startDate: v("pStart"), endDate: v("pEnd"),
       timeFrom: v("pFrom"), timeTo: v("pTo"), hours: T.toEn(v("pHours")).replace(/\D/g, ""), seats: T.toEn(v("pSeats")).replace(/\D/g, ""),
@@ -956,7 +996,7 @@
 
   // واجهة مشتركة لملفات الأجزاء (portal.js وما بعده)
   const ADM = window.ADM = {
-    VIEWS, open: {}, call, modal, closeModal, hero, fld, inp, segH, ic, copyText, fmtDT, go, reload, tree, sapling,
+    VIEWS, open: { reg: openReg }, call, modal, closeModal, hero, fld, inp, segH, ic, copyText, fmtDT, go, reload, tree, sapling,
     me: () => ME, isAdmin, env: () => ENV, data: () => D, editProject, setOnModalClose: (f) => { onModalClose = f; },
     addTab(key, label, roles, view, opts) { VIEWS[key] = view; if (opts && opts.adminIndex != null) ADMIN_TABS.splice(opts.adminIndex, 0, [key, label]); EXTRA_TABS.push([key, label, opts && opts.adminIndex != null ? roles.filter((r) => r !== "admin") : roles]); },
     get tab() { return tab; }

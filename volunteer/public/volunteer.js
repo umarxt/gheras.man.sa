@@ -27,11 +27,17 @@
   let programs = [];
   let S = blank();
   let pad = null;
-  function blank() { return { vtoken: "", step: 0, mode: "new", token: null, person: {}, kind: "", programId: "", answers: {}, files: {}, agreed: false, employerPhone: "", note: "" }; }
-  const program = () => programs.find((p) => p.id === S.programId) || null;
+  function blank() { return { vtoken: "", step: 0, mode: "new", token: null, person: {}, kind: "", programId: "", answers: {}, files: {}, agreed: false, employerPhone: "", note: "",
+    inviteCode: "", join: null, roleId: "", role: null, schedText: "", guardianName: "", guardianPhone: "" }; }
+  const program = () => (S.join && S.join.program.id === S.programId ? S.join.program : programs.find((p) => p.id === S.programId) || null);
+  // المشاريع (من رابط الدعوة): الدور المختار، ومن عمره أقل من سن الرشد يوقّع ولي أمره
+  const curRole = () => (S.join ? (S.join.roles || []).find((r) => r.id === S.roleId) || null : S.role);
+  const isProject = () => { const p = program(); return !!(p && p.kind === "project"); };
+  const minorAge = () => (S.join && S.join.minorAge) || 18;
+  const isMinor = () => { if (!isProject()) return false; const a = T.ageParts(S.person.birthDate); return !!(a && a.y < minorAge()); };
   const general = () => programs.find((p) => p.kind === "general") || null;
-  const needsEmployer = () => { const p = program(); return !!(p && p.employerSig && S.person.nationality && !T.isSaudi(S.person)); };
-  const steps = () => (S.mode === "edit" ? ["person", "details", "charter"] : ["person", "path", "details", "charter"]);
+  const needsEmployer = () => { const p = program(); return !!(p && p.employerSig && S.person.nationality && !T.isSaudi(S.person) && !isMinor()); };
+  const steps = () => (S.mode === "edit" ? ["person", "details", "charter"] : S.inviteCode ? ["person", "role", "details", "charter"] : ["person", "path", "details", "charter"]);
 
   // ——— الشاشات ———
   function show(id) {
@@ -81,6 +87,7 @@
     const eb = `${S.mode === "edit" ? "تعديل التسجيل — " : ""}الخطوة ${toAr(n)} من ${toAr(total)}`;
     if (key === "person") h = stepPerson(eb, n, total);
     if (key === "path") h = stepPath(eb, n, total);
+    if (key === "role") h = stepRole(eb, n, total);
     if (key === "details") h = stepDetails(eb, n, total);
     if (key === "charter") h = stepCharter(eb, n, total);
     host.innerHTML = `<div class="wrap step">${h}</div>`;
@@ -88,7 +95,7 @@
     $("#dockCount").textContent = `${toAr(n)} / ${toAr(total)}`;
     $("#prevBtn").textContent = S.step === 0 ? "الرئيسية" : "السابق";
     $("#nextBtn").textContent = key === "charter" ? (S.mode === "edit" ? "أعد الإرسال" : "أوافق وأرسل") : "التالي";
-    $("#topbarTitle").textContent = { person: "بياناتك", path: "نوع التطوع", details: "التفاصيل", charter: "ميثاق التطوع" }[key];
+    $("#topbarTitle").textContent = { person: "بياناتك", path: "نوع التطوع", role: "الدور", details: "التفاصيل", charter: "ميثاق التطوع" }[key];
     if (key === "charter") mountCharter();
     window.scrollTo(0, 0);
   }
@@ -247,6 +254,57 @@
     return h;
   }
 
+  // ٢-ب) الدور في المشروع (رابط الدعوة): المهام والساعات والتكاليف قبل الالتزام
+  function roleCostLine(r) {
+    const b = T.COST_BASIS_TEXT[r.costBasis] || "", m = (v) => toAr(Math.round(Number(v) * 100) / 100) + " ريال";
+    const parts = [];
+    if (Number(r.transport)) parts.push("نقل " + m(r.transport) + b);
+    if (Number(r.meal)) parts.push("إعاشة " + m(r.meal) + b);
+    return parts.join("، ");
+  }
+  function roleFacts(r) {
+    const c = [];
+    if (r.hours) c.push(`<span class="chip">${ic.hour}${T.arCount(Number(r.hours), T.W_HOUR)}</span>`);
+    if (Number(r.hourRate)) c.push(`<span class="chip">أجر الساعة ${toAr(r.hourRate)} ريال</span>`);
+    const cost = roleCostLine(r); if (cost) c.push(`<span class="chip">${esc(cost)}</span>`);
+    if (r.childContact) c.push('<span class="chip warn">تعامل مباشر مع الأطفال</span>');
+    if (r.left != null) c.push(`<span class="chip ${r.left ? "" : "warn"}">${ic.seat}${r.left ? `متبقي ${toAr(r.left)}` : "اكتمل العدد"}</span>`);
+    return `<div class="chips">${c.join("")}</div>`;
+  }
+  function joinBlocked() {
+    const p = program();
+    if (!S.join.open) return "التسجيل في هذا المشروع مغلق حاليا";
+    return p ? blocked(p) : "";
+  }
+  function stepRole(eb, n, t) {
+    const j = S.join, p = j.program, jb = joinBlocked();
+    let h = hero(n, t, eb, esc(p.name), "اختر دورك. تشوف مهامه وساعاته وتكاليفه قبل ما تلتزم، وكلها تنتقل لميثاقك");
+    h += `<div class="card"><dl class="detail-grid" style="margin:0">
+      ${p.location ? `<div class="detail"><dt>المكان</dt><dd>${esc(p.location)}</dd></div>` : ""}
+      ${p.startDate ? `<div class="detail"><dt>المدة</dt><dd>من ${esc(T.fmtDate(p.startDate))}${p.endDate ? " إلى " + esc(T.fmtDate(p.endDate)) : ""}</dd></div>` : ""}
+      ${j.scheduleText ? `<div class="detail wide"><dt>ساعات الأيام</dt><dd>${esc(j.scheduleText)}</dd></div>` : ""}
+      ${j.totals && j.totals.hours ? `<div class="detail"><dt>إجمالي الساعات</dt><dd>${T.arCount(j.totals.hours, T.W_HOUR)} في ${toAr(j.totals.sessions)} ${j.totals.sessions > 2 && j.totals.sessions < 11 ? "أيام" : "يوما"}</dd></div>` : ""}
+    </dl>${p.desc ? `<p style="margin:14px 0 0;color:var(--ink-2)">${esc(p.desc)}</p>` : ""}</div>`;
+    if (jb) return h + `<div class="note-box bad"><strong>نعتذر</strong>${esc(jb)}</div>`;
+    h += `<div class="card"><h2 class="card-title">الأدوار</h2><div class="prog-list" role="radiogroup" aria-label="الأدوار">
+      ${(j.roles || []).map((r) => { const off = !r.left, on = S.roleId === r.id; return `<label class="prog-card role-card ${on ? "checked" : ""} ${off ? "off" : ""}"><input type="radio" name="roleId" value="${esc(r.id)}" ${on ? "checked" : ""} ${off ? "disabled" : ""}><span><h4>${esc(r.title)}</h4>${r.tasks ? `<p>${esc(r.tasks)}</p>` : ""}${roleFacts(r)}</span><span class="prog-tick" aria-hidden="true">${ic.tick}</span></label>`; }).join("") || '<p class="empty">لا توجد أدوار</p>'}
+    </div>
+    ${(j.roles || []).some((r) => r.childContact) ? '<p class="hint" style="margin-top:12px">الأدوار التي فيها تعامل مباشر مع الأطفال تحتاج استيفاء متطلبات الحماية قبل التسكين، وتستوفيها من صفحة المتابعة بعد الإرسال.</p>' : ""}</div>`;
+    return h;
+  }
+  function roleSummary() {
+    const r = curRole(); if (!r) return "";
+    return `<div class="card"><h2 class="card-title">دورك: ${esc(r.title)}</h2>${r.tasks ? `<p style="margin:-6px 0 12px;color:var(--ink-2)">${esc(r.tasks)}</p>` : ""}${roleFacts(Object.assign({}, r, { left: null }))}
+      ${S.schedText || (S.join && S.join.scheduleText) ? `<p class="hint" style="margin-top:12px">${esc(S.schedText || S.join.scheduleText)}</p>` : ""}</div>`;
+  }
+  function guardianCard() {
+    if (!isMinor()) return "";
+    return `<div class="card"><h2 class="card-title">ولي الأمر</h2>
+      <p style="margin:-6px 0 14px;color:var(--ink-2)">عمرك أقل من ${toAr(minorAge())} سنة، فيوقّع ولي أمرك الميثاق معك. بعد ما ترسل، يوصله رابط على الواتساب يقرأ منه الميثاق ويوقّع من جواله.</p>
+      <div class="grid grid-2">${field("guardianName", "اسم ولي الأمر", input("guardianName", S.guardianName, 'autocomplete="off"'), true)}
+      ${field("guardianPhone", "جوال ولي الأمر", input("guardianPhone", S.guardianPhone, 'inputmode="tel" dir="ltr" maxlength="10" placeholder="05xxxxxxxx" autocomplete="off"'), true)}</div></div>`;
+  }
+
   // ٣) التفاصيل والأسئلة
   function qField(q) {
     const id = "q_" + q.id, v = S.answers[q.id], req = !!q.required;
@@ -296,12 +354,21 @@
     const p = program();
     if (!p) return '<p class="empty">البرنامج غير متاح</p>';
     const qs = p.questions || [];
+    if (p.kind === "project") return hero(n, t, eb, "دورك والتفاصيل", qs.length ? "راجع دورك، وجاوب على أسئلة المشروع" : "راجع دورك قبل الميثاق") + editNote() +
+      roleSummary() + guardianCard() +
+      (qs.length ? `<div class="card"><h2 class="card-title">أسئلة المشروع</h2><div class="grid">${qs.map(qField).join("")}</div></div>` : "");
     return hero(n, t, eb, p.kind === "general" ? "التطوع العام" : "تفاصيل البرنامج", p.kind === "general" ? "عرّفنا على اهتماماتك ووقتك" : "اطّلع على تفاصيل البرنامج، وجاوب على أسئلته") + editNote() +
       (p.kind !== "general" && Number(p.hours) ? hoursBanner(p) : "") +
       (p.kind === "general" ? "" : detailsCard(p)) +
       (qs.length ? `<div class="card"><h2 class="card-title">${p.kind === "general" ? "اهتماماتك ووقتك" : "أسئلة البرنامج"}</h2><div class="grid">${qs.map(qField).join("")}</div></div>` : "");
   }
+  function readGuardian() {
+    const n = $("#guardianName"), ph = $("#guardianPhone");
+    if (n) S.guardianName = n.value.replace(/\s+/g, " ").trim();
+    if (ph) S.guardianPhone = T.toEn(ph.value).replace(/\D/g, "").slice(0, 10);
+  }
   function readAnswers() {
+    readGuardian();
     const p = program(); if (!p) return;
     (p.questions || []).forEach((q) => {
       const id = "q_" + q.id;
@@ -322,13 +389,18 @@
       err(id, ok ? "" : msg);
       if (!ok) bad.push(id);
     });
+    if (isMinor() && $("#guardianName")) {
+      const chk = (f, c, m) => { err(f, c ? "" : m); if (!c) bad.unshift(f); };
+      chk("guardianPhone", /^05\d{8}$/.test(S.guardianPhone) && S.guardianPhone !== S.person.phone, S.guardianPhone === S.person.phone ? "هذا جوالك أنت، اكتب جوال ولي أمرك" : "جوال ولي الأمر ١٠ أرقام ويبدأ بـ ٠٥");
+      chk("guardianName", S.guardianName.split(" ").filter(Boolean).length >= 2, "اكتب اسم ولي الأمر");
+    }
     return bad;
   }
 
   // ٤) الميثاق
-  function charterHtml(p) { return charterFor(S.person, p, S.mode === "edit" ? S.regId : "يصدر بعد الإرسال"); }
-  function charterFor(person, p, regId) {
-    const map = T.placeholderMap(person, p, { regId }, null);
+  function charterHtml(p) { return charterFor(S.person, p, S.mode === "edit" ? S.regId : "يصدر بعد الإرسال", { role: curRole(), scheduleText: S.schedText || (S.join && S.join.scheduleText) || "", guardianName: isMinor() ? S.guardianName : "" }); }
+  function charterFor(person, p, regId, extra) {
+    const map = T.placeholderMap(person, p, Object.assign({ regId }, extra || {}), null);
     const raw = p.charterText || "";
     if (!raw.trim()) return `<h3>ميثاق التطوع — ${esc(p.name)}</h3><p>يلتزم المتطوع بأنظمة جمعية غراس لتنمية الطفل وقيمها، والمحافظة على سلامة الأطفال وخصوصيتهم، والحضور في المواعيد المحددة.</p>`;
     const lines = raw.split("\n");
@@ -346,6 +418,7 @@
   function stepCharter(eb, n, t) {
     const p = program(), emp = needsEmployer();
     return hero(n, t, eb, "ميثاق التطوع", "اقرأ الميثاق بعد ما تعبّى ببياناتك، ثم وقّع") + editNote() +
+      (isMinor() ? `<div class="safety-note"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2.5 4 5.5v6c0 5 3.4 9 8 10.5 4.6-1.5 8-5.5 8-10.5v-6l-8-3Z"/><path d="m8.5 12 2.5 2.5 4.5-5"/></svg><span>بعد ما توقّع، يوصل رابط التوقيع لولي أمرك <strong style="font-weight:500">${esc(S.guardianName)}</strong> على الواتساب. أول ما يوقّع، يوصل طلبك لمدير المشروع.</span></div>` : "") +
       (emp ? `<div class="safety-note"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2.5 4 5.5v6c0 5 3.4 9 8 10.5 4.6-1.5 8-5.5 8-10.5v-6l-8-3Z"/><path d="m8.5 12 2.5 2.5 4.5-5"/></svg><span>هذا البرنامج يحتاج توقيع <strong style="font-weight:500">صاحب العمل</strong>. بعد ما ترسل، يوصله رابط على الواتساب، يفتحه ويقرأ الميثاق ويوقّع من جواله. نبلغك أول ما يوقّع.</span></div>` : "") +
       `<div class="card"><h2 class="card-title">نص الميثاق</h2>
         <div class="paper" id="paper" tabindex="0" aria-label="نص الميثاق"><img class="paper-logo" src="assets/logo.png" alt="">${charterHtml(p)}</div>
@@ -391,6 +464,12 @@
       }
       if (blocked(program())) { K.toast(blocked(program())); return; }
     }
+    if (key === "role") {
+      if (joinBlocked()) { K.toast(joinBlocked()); return; }
+      const rid = ($('input[name="roleId"]:checked') || {}).value;
+      if (!rid) { K.toast("اختر الدور"); return; }
+      S.roleId = rid;
+    }
     if (key === "details") { const bad = validateDetails(); if (bad.length) return focusBad(bad); }
     if (key === "charter") return submit();
     S.step++; saveDraft(); renderStep();
@@ -417,12 +496,13 @@
     K.courier.creep(5, 88);
     try {
       let r;
-      const base = { person: S.person, answers: S.answers, files: S.files, signature: sig, vtoken: S.vtoken || "", siteUrl: location.origin + location.pathname, employerPhone: needsEmployer() ? S.employerPhone : "" };
+      const base = { person: S.person, answers: S.answers, files: S.files, signature: sig, vtoken: S.vtoken || "", siteUrl: location.origin + location.pathname, employerPhone: needsEmployer() ? S.employerPhone : "",
+        guardianName: isMinor() ? S.guardianName : "", guardianPhone: isMinor() ? S.guardianPhone : "" };
       if (S.mode === "edit") {
         r = await T.call("resubmit", Object.assign(base, { token: S.token }));
         r.token = S.token; r.regId = S.regId;
       } else {
-        r = await T.call("submit", Object.assign(base, { programId: S.programId }));
+        r = await T.call("submit", Object.assign(base, { programId: S.programId, inviteCode: S.inviteCode || "", roleId: S.roleId || "" }));
       }
       await K.courier.finish(S.mode === "edit" ? "وصل التعديل" : "وصل تسجيلك");
       const prog = program();
@@ -439,7 +519,10 @@
   function showDone(r, prog, wasEdit) {
     const emp = r.status === S_.EMPLOYER;
     $("#doneKicker").textContent = wasEdit ? "وصل التعديل" : "وصل تسجيلك";
-    $("#doneSub").textContent = emp
+    $("#doneSub").textContent = r.status === S_.GUARDIAN
+      ? (r.waSent === false ? "باقي توقيع ولي أمرك. ما قدرنا نرسل له الرابط الحين، افتح صفحة المتابعة وأعد الإرسال." : "باقي توقيع ولي أمرك: أرسلنا له رابط التوقيع على الواتساب. أول ما يوقّع، يوصل طلبك لمدير المشروع.")
+      : r.status === S_.PM ? "وصل طلبك لمدير المشروع، يراجعه ويسكّنك في الدور ثم يرفعه للاعتماد. أرسلنا لك رابط المتابعة."
+      : emp
       ? (r.waSent === false
         ? "باقي خطوة وحدة: توقيع صاحب العمل. ما قدرنا نرسل له الرابط الحين، افتح صفحة المتابعة وأعد الإرسال."
         : "باقي خطوة وحدة: أرسلنا رابط التوقيع لصاحب العمل على الواتساب. أول ما يوقّع، يوصل طلبك للمشرف للاعتماد.")
@@ -465,29 +548,36 @@
     }
     const r = d.reg, st = r.status;
     rememberReg({ token, regId: r.regId, programName: r.programName, status: st });
-    const pct = { [S_.EMPLOYER]: 45, [S_.CHANGES]: 45, [S_.PENDING]: 70, [S_.APPROVED]: 100, [S_.REJECTED]: 100 }[st] || 30;
+    const pct = { [S_.GUARDIAN]: 35, [S_.EMPLOYER]: 45, [S_.CHANGES]: 45, [S_.PM]: 55, [S_.ASSIGNED]: 62, [S_.PENDING]: 75, [S_.APPROVED]: 100, [S_.ENDED]: 100, [S_.REJECTED]: 100 }[st] || 30;
+    const proj = !!r.roleId, signer = st === S_.GUARDIAN ? "guardian" : st === S_.EMPLOYER ? "employer" : "";
     $("#progressFill").style.width = pct + "%";
     const tl = [];
     tl.push(["done", "أرسلت التسجيل ووقّعت الميثاق", T.fmtDate(r.created)]);
+    if (r.guardianRequired) tl.push([st === S_.GUARDIAN ? "now" : (st === S_.CHANGES ? "" : "done"), "توقيع ولي الأمر", st === S_.GUARDIAN ? "بانتظار التوقيع" : r.guardianSignedAt ? "تم التوقيع" : ""]);
     if (r.employerRequired) tl.push([st === S_.EMPLOYER ? "now" : (st === S_.CHANGES ? "" : "done"), "توقيع صاحب العمل", st === S_.EMPLOYER ? "بانتظار التوقيع" : r.hasEmployer ? "تم التوقيع" : ""]);
+    if (proj && st !== S_.CHANGES) tl.push([[S_.PM, S_.ASSIGNED].includes(st) ? "now" : [S_.PENDING, S_.APPROVED, S_.ENDED].includes(st) ? "done" : "", "موافقة مدير المشروع وتسكينك", st === S_.PM ? "عند مدير المشروع الحين" : st === S_.ASSIGNED ? "سُكّنت، ويرفع طلبك للاعتماد" : ""]);
     if (st === S_.CHANGES) tl.push(["now", "مطلوب تعديل", "عدّل تسجيلك وأعد إرساله"]);
-    tl.push([st === S_.APPROVED ? "done" : st === S_.PENDING ? "now" : st === S_.REJECTED ? "bad" : "", st === S_.REJECTED ? "لم يُعتمد التسجيل" : "اعتماد الجمعية", st === S_.PENDING ? "عند فريق الجمعية الحين" : st === S_.APPROVED ? T.fmtDate(r.approvedAt) : ""]);
-    tl.push([st === S_.APPROVED ? "done" : "", "الوثيقة المعتمدة", st === S_.APPROVED ? "وصلت بريدك" : "توصلك على بريدك"]);
+    const fin = st === S_.APPROVED || st === S_.ENDED;
+    tl.push([fin ? "done" : st === S_.PENDING ? "now" : st === S_.REJECTED ? "bad" : "", st === S_.REJECTED ? "لم يُعتمد التسجيل" : "اعتماد الجمعية", st === S_.PENDING ? "عند فريق الجمعية الحين" : fin ? T.fmtDate(r.approvedAt) : ""]);
+    tl.push([fin ? "done" : "", "الوثيقة المعتمدة", st === S_.APPROVED ? "وصلت بريدك" : "توصلك على بريدك"]);
     const dot = (c, i) => (c === "done" ? ic.tick : c === "bad" ? "×" : toAr(i + 1));
     let action = "";
-    if (st === S_.EMPLOYER) action = `<div class="card"><h2 class="card-title">توقيع صاحب العمل</h2>
-        <p style="margin:0 0 14px;color:var(--ink-2)">${r.employerPhone ? `أرسلنا رابط التوقيع على الواتساب إلى <bdi dir="ltr">${esc(r.employerPhone)}</bdi>. يفتحه صاحب العمل ويقرأ الميثاق ويوقّع من جواله، وأول ما يوقّع يوصل طلبك للمشرف.` : "اكتب جوال صاحب العمل، ونرسل له رابط التوقيع على الواتساب."}</p>
-        <div class="row-actions">${r.employerPhone ? '<button class="btn btn-primary" type="button" id="empResend">إعادة إرسال الرابط</button>' : ""}<button class="btn btn-line" type="button" id="empChange">${r.employerPhone ? "تغيير رقم صاحب العمل" : "إضافة جوال صاحب العمل"}</button></div>
-        <div class="field" id="empNewBox" hidden style="margin-top:14px"><label for="empNew">جوال صاحب العمل الجديد</label><div class="verify-row"><input class="input" id="empNew" inputmode="tel" dir="ltr" maxlength="10" placeholder="05xxxxxxxx"><button class="btn btn-primary btn-sm" type="button" id="empNewGo">أرسل الرابط</button></div><p class="hint err" hidden id="empNewErr"></p></div></div>`;
+    const SL = signer === "guardian" ? "ولي الأمر" : "صاحب العمل", sPhone = signer === "guardian" ? r.guardianPhone : r.employerPhone;
+    if (signer) action = `<div class="card"><h2 class="card-title">توقيع ${SL}</h2>
+        <p style="margin:0 0 14px;color:var(--ink-2)">${sPhone ? `أرسلنا رابط التوقيع على الواتساب إلى <bdi dir="ltr">${esc(sPhone)}</bdi>. يفتحه ${SL} ويقرأ الميثاق ويوقّع من جواله، وأول ما يوقّع يوصل طلبك ${proj ? "لمدير المشروع" : "للمشرف"}.` : `اكتب جوال ${SL}، ونرسل له رابط التوقيع على الواتساب.`}</p>
+        <div class="row-actions">${sPhone ? '<button class="btn btn-primary" type="button" id="empResend">إعادة إرسال الرابط</button>' : ""}<button class="btn btn-line" type="button" id="empChange">${sPhone ? "تغيير رقم " + SL : "إضافة جوال " + SL}</button></div>
+        <div class="field" id="empNewBox" hidden style="margin-top:14px"><label for="empNew">جوال ${SL} الجديد</label><div class="verify-row"><input class="input" id="empNew" inputmode="tel" dir="ltr" maxlength="10" placeholder="05xxxxxxxx"><button class="btn btn-primary btn-sm" type="button" id="empNewGo">أرسل الرابط</button></div><p class="hint err" hidden id="empNewErr"></p></div></div>`;
+    if (st === S_.PM || st === S_.ASSIGNED) action = `<div class="card"><h2 class="card-title">طلبك عند مدير المشروع</h2><p style="margin:0;color:var(--ink-2)">${st === S_.PM ? "يراجع مدير المشروع طلبك ويسكّنك في الدور، ثم يرفعه للجمعية للاعتماد." : "سكّنك مدير المشروع في الدور، وباقي يرفع طلبك للجمعية للاعتماد."}${d.protectionRequired && d.protection && !d.protection.ok ? " ودورك فيه تعامل مباشر مع الأطفال، فاستوف متطلبات الحماية تحت حتى يقدر يسكّنك." : ""}</p></div>`;
     if (st === S_.PENDING) action = `<div class="card"><h2 class="card-title">تسجيلك عند فريق الجمعية</h2><p style="margin:0;color:var(--ink-2)">بعد الاعتماد تنضاف أختام الجمعية وتوقيعها، وتوصلك الوثيقة النهائية على <bdi dir="ltr">${esc(r.person.email)}</bdi>.</p></div>`;
     if (st === S_.CHANGES) action = `<div class="note-box"><strong>ملاحظة الجمعية</strong>${esc(r.note || "راجع بياناتك وأعد الإرسال")}</div><div class="card"><h2 class="card-title">عدّل تسجيلك</h2><p style="margin:0 0 16px;color:var(--ink-2)">نرجّعك لبياناتك كما أرسلتها، تعدّل اللي يلزم، وتوقّع من جديد.</p><button class="btn btn-primary btn-icon" id="editBtn" type="button">${ic.edit}ابدأ التعديل</button></div>`;
-    if (st === S_.APPROVED) action = `<div class="card"><h2 class="card-title">مبروك، اعتُمد تسجيلك</h2><p style="margin:0 0 16px;color:var(--ink-2)">الوثيقة موقعة من جميع الأطراف، ووصلت بريدك. تقدر تنزّلها من هنا أيضا.</p><button class="btn btn-ok btn-icon" id="dlFinal" type="button">${ic.down}نزّل الوثيقة المعتمدة</button></div>`;
+    if (st === S_.APPROVED || st === S_.ENDED) action = `<div class="card"><h2 class="card-title">مبروك، اعتُمد تسجيلك</h2><p style="margin:0 0 16px;color:var(--ink-2)">الوثيقة موقعة من جميع الأطراف، ووصلت بريدك. تقدر تنزّلها من هنا أيضا.</p><button class="btn btn-ok btn-icon" id="dlFinal" type="button">${ic.down}نزّل الوثيقة المعتمدة</button></div>`;
     if (st === S_.REJECTED) action = `<div class="note-box bad"><strong>نعتذر منك</strong>${esc(r.reason || "لم يُعتمد التسجيل")}</div>`;
     host.innerHTML = `<div class="wrap step">
       <div class="step-hero"><div><p class="eyebrow">متابعة التسجيل — <bdi dir="ltr">${esc(r.regId)}</bdi></p><h1>${esc(r.programName)}</h1><p class="lead"><span class="st" data-s="${esc(st)}">${esc(st)}</span></p></div></div>
       <div class="band" aria-hidden="true"></div>
       <div class="card"><ol class="timeline">${tl.map((x, i) => `<li class="${x[0]}"><span class="dot">${dot(x[0], i)}</span><span class="t">${esc(x[1])}<small>${esc(x[2] || "")}</small></span></li>`).join("")}</ol></div>
       ${action}
+      ${proj ? portalHtml(d) : ""}
       <div class="row-actions" style="margin-top:8px"><button class="btn btn-line" id="stNew" type="button">سجّل في برنامج آخر</button><button class="btn btn-ghost" id="stHome" type="button">الرئيسية</button></div>
     </div>`;
     $("#stHome").onclick = goHome;
@@ -498,13 +588,14 @@
       catch (e) { K.toast(e.message); } finally { b.disabled = false; b.innerHTML = t; }
     };
     if ($("#dlFinal")) $("#dlFinal").onclick = (e) => dl("final", e.currentTarget);
+    if (proj) bindPortal(token, d);
     if ($("#editBtn")) $("#editBtn").onclick = () => startEdit(token, d);
     const resend = async (phone, b) => {
       const t = b.textContent; b.disabled = true; b.textContent = "جار الإرسال…";
       try {
         const res = await T.call("resendEmployer", { token, phone: phone || "" });
         if (res.waSent === false) K.toast("ما قدرنا نرسل الرسالة الحين، حاول بعد قليل", 4200);
-        else K.toast("أرسلنا رابط التوقيع لصاحب العمل على الواتساب", 3600);
+        else K.toast("أرسلنا رابط التوقيع ل" + SL + " على الواتساب", 3600);
         if (res.demoLink) console.info("وضع التجربة: افتح هذا الرابط لتجربة توقيع صاحب العمل", location.pathname + res.demoLink);
         if (phone) openStatus(token);
       } catch (x) { K.toast(x.message, 4200); }
@@ -517,38 +608,100 @@
       $("#empNewGo").onclick = (e) => {
         const v = $("#empNew").value, er = $("#empNewErr");
         if (!/^05\d{8}$/.test(v)) { er.hidden = false; er.style.color = "var(--danger)"; er.textContent = "رقم الجوال ١٠ أرقام ويبدأ بـ ٠٥"; return; }
-        if (v === (r.person || {}).phone) { er.hidden = false; er.style.color = "var(--danger)"; er.textContent = "هذا جوالك أنت، اكتب جوال صاحب العمل"; return; }
+        if (v === (r.person || {}).phone) { er.hidden = false; er.style.color = "var(--danger)"; er.textContent = "هذا جوالك أنت، اكتب جوال " + SL; return; }
         resend(v, e.currentTarget);
       };
     }
   }
 
+  // ===================== بوابة المتطوع (للمشاريع) =====================
+  const PROT_CLS = { "مستوفى": "ok", "بانتظار التحقق": "wait", "مرفوض": "bad", "منتهي": "bad", "غير مستوفى": "" };
+  const dayName = (iso) => T.DAYS[new Date(iso + "T12:00:00").getDay()];
+  function portalHtml(d) {
+    const r = d.role, out = [];
+    if (r) out.push(`<div class="card"><h2 class="card-title">دورك: ${esc(r.title)}</h2>${r.tasks ? `<p style="margin:-6px 0 12px;color:var(--ink-2)">${esc(r.tasks)}</p>` : ""}${roleFacts(Object.assign({}, r, { left: null }))}
+      ${d.scheduleText ? `<p class="hint" style="margin-top:12px">${esc(d.scheduleText)}</p>` : ""}${d.geo && d.geo.label ? `<p class="hint">${ic.pin.replace("<svg", '<svg width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" style="vertical-align:-2px"')} ${esc(d.geo.label)}</p>` : ""}</div>`);
+    if (d.hours) {
+      const h = d.hours;
+      out.push(`<div class="card"><h2 class="card-title">ساعاتك المعتمدة</h2>
+        <div class="kpis"><div class="kpi"><b>${toAr(h.credited)}</b><span>ساعة معتمدة</span></div><div class="kpi"><b>${toAr(h.days)}</b><span>${h.days > 2 && h.days < 11 ? "أيام حضور" : "يوم حضور"}</span></div><div class="kpi"><b>${toAr(h.planned)}</b><span>ساعة مخططة</span></div></div>
+        <p class="hint" style="margin-top:10px">تُحتسب الساعات من الموعد المجدول لكل يوم حضرته، بعد إثبات الحضور.</p>
+        ${d.certificate ? `<div class="row-actions" style="margin-top:12px"><button class="btn btn-ok btn-icon" type="button" id="certBtn">${ic.down}شهادة الخبرة</button></div>` : ""}</div>`);
+    }
+    if (d.upcoming && d.upcoming.length) out.push(`<div class="card"><h2 class="card-title">مواعيدك القادمة</h2><ul class="sess-list">${d.upcoming.map((x) => `<li><span class="sess-d"><b>${esc(dayName(x.date))}</b><small>${esc(T.fmtDate(x.date))}</small></span><span class="sess-t">من ${esc(T.fmtTime(x.from))} إلى ${esc(T.fmtTime(x.to))}</span><span class="sess-h">${T.arCount(x.hours, T.W_HOUR)}${x.kind === "task" ? ` <span class="chip warn">مهمة: ${esc(x.title || "")}</span>` : ""}</span></li>`).join("")}</ul></div>`);
+    if (d.history && d.history.length) out.push(`<div class="card"><h2 class="card-title">سجل حضورك</h2><ul class="sess-list">${d.history.map((x) => `<li><span class="sess-d"><b>${esc(dayName(x.date))}</b><small>${esc(T.fmtDate(x.date))}</small></span><span class="sess-t">${esc(x.status || "")}</span><span class="sess-h">${T.arCount(x.hours, T.W_HOUR)}</span></li>`).join("")}</ul></div>`);
+    if (d.protection) {
+      const items = d.protection.items || [];
+      out.push(`<div class="card" id="protCard"><h2 class="card-title">متطلبات حماية الطفل</h2>
+        <p style="margin:-6px 0 14px;color:var(--ink-2)">${d.protectionRequired ? "دورك فيه تعامل مباشر مع الأطفال، فلا يُسكّن قبل استيفاء هذه المتطلبات." : "تستوفيها مرة، وتنفعك في أي دور فيه تعامل مع الأطفال."}</p>
+        <ul class="prot-list">${items.map((x) => {
+          const can = ["غير مستوفى", "مرفوض", "منتهي"].includes(x.status);
+          return `<li data-req="${esc(x.reqId)}"><div class="prot-h"><strong>${esc(x.title)}</strong><span class="st-chip ${PROT_CLS[x.status] || ""}">${esc(x.status)}</span></div>
+            ${x.status === "مستوفى" && x.expiresAt ? `<p class="hint">سارٍ حتى ${esc(T.fmtDate(x.expiresAt))}</p>` : ""}
+            ${x.status === "مرفوض" && x.note ? `<p class="hint" style="color:var(--danger)">${esc(x.note)}</p>` : ""}
+            ${can ? (x.needsFile
+              ? `<p class="hint">${esc(x.desc || "")}</p><label class="btn btn-line btn-sm prot-up">${ic.up.replace("<svg", '<svg width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"')} ارفع الملف (صورة أو PDF)<input type="file" hidden accept="image/*,application/pdf" data-prot="${esc(x.reqId)}"></label>`
+              : `<p class="prot-ack">${esc(x.desc || "")}</p><label class="agree" data-ackbox="${esc(x.reqId)}"><input type="checkbox" data-ack="${esc(x.reqId)}"><span class="box" aria-hidden="true">${ic.tick}</span><span>أقرّ وألتزم بما سبق</span></label><button class="btn btn-primary btn-sm" type="button" data-acksend="${esc(x.reqId)}" style="margin-top:10px">أرسل الإقرار</button>`) : ""}
+          </li>`; }).join("")}</ul></div>`);
+    }
+    if (d.tasks && d.tasks.length) out.push(`<div class="card"><h2 class="card-title">مهام إضافية معتمدة لك</h2><ul class="sess-list">${d.tasks.map((t) => `<li><span class="sess-d"><b>${esc(t.title)}</b><small>${esc(T.fmtDate(t.date))}</small></span><span class="sess-t">من ${esc(T.fmtTime(t.timeFrom))} إلى ${esc(T.fmtTime(t.timeTo))}</span><span class="sess-h">${T.arCount(t.hours, T.W_HOUR)}</span></li>`).join("")}</ul></div>`);
+    return out.join("");
+  }
+  function bindPortal(token, d) {
+    const host = $("#statusHost");
+    host.onchange = async (e) => {
+      const f = e.target;
+      if (f.dataset.ack) { const b = $(`[data-ackbox="${f.dataset.ack}"]`); if (b) b.classList.toggle("checked", f.checked); return; }
+      if (!f.dataset.prot) return;
+      const file = f.files[0]; if (!file) return;
+      try {
+        K.courier.start("جار رفع الملف…"); K.courier.creep(5, 90);
+        const pk = await T.packFile(file);
+        await T.call("protSubmit", { token, reqId: f.dataset.prot, file: { b64: pk.b64 || pk.data, mime: pk.mime, name: pk.name } });
+        await K.courier.finish("وصل الملف"); await K.courier.hide();
+        K.toast("وصل ملفك، ونبلغك بعد التحقق منه", 3600); openStatus(token);
+      } catch (x) { await K.courier.hide(); K.toast(x.message || "تعذر رفع الملف", 4200); }
+    };
+    host.onclick = async (e) => {
+      const b = e.target.closest("[data-acksend]");
+      if (b) {
+        const id = b.dataset.acksend, c = $(`[data-ack="${id}"]`);
+        if (!c || !c.checked) { const box = $(`[data-ackbox="${id}"]`); if (box) box.classList.add("bad"); K.toast("أكّد الإقرار أولا"); return; }
+        b.disabled = true;
+        try { await T.call("protSubmit", { token, reqId: id, ack: true }); K.toast("وصل إقرارك، شكرا لك", 3000); openStatus(token); }
+        catch (x) { K.toast(x.message, 4200); b.disabled = false; }
+        return;
+      }
+      if (e.target.closest("#certBtn")) location.href = "certificate.html#t=" + encodeURIComponent(token);
+    };
+  }
+
   // ===================== صفحة توقيع صاحب العمل (يفتحها من رابط الواتساب) =====================
   async function openEmployer(etoken) {
     show("screenStatus");
-    $("#topbarTitle").textContent = "توقيع صاحب العمل";
+    $("#topbarTitle").textContent = "توقيع الميثاق";
     $("#progressFill").style.width = "0";
     const host = $("#statusHost");
-    host.innerHTML = `<div class="wrap step"><div class="step-hero"><div><p class="eyebrow">توقيع صاحب العمل</p><h1>لحظة…</h1><p class="lead">نجهز لك الميثاق</p></div></div></div>`;
+    host.innerHTML = `<div class="wrap step"><div class="step-hero"><div><p class="eyebrow">توقيع الميثاق</p><h1>لحظة…</h1><p class="lead">نجهز لك الميثاق</p></div></div></div>`;
     let d;
     try { d = await T.call("employerView", { etoken }); }
     catch (e) {
-      host.innerHTML = `<div class="wrap step"><div class="step-hero"><div><p class="eyebrow">توقيع صاحب العمل</p><h1>ما قدرنا نفتح الرابط</h1><p class="lead">${esc(e.message)}</p></div></div></div>`;
+      host.innerHTML = `<div class="wrap step"><div class="step-hero"><div><p class="eyebrow">توقيع الميثاق</p><h1>ما قدرنا نفتح الرابط</h1><p class="lead">${esc(e.message)}</p></div></div></div>`;
       return;
     }
-    const p = d.program || {};
+    const p = d.program || {}, L = d.signerLabel || "صاحب العمل", G = d.signer === "guardian";
     if (d.signed) {
-      host.innerHTML = `<div class="wrap step"><div class="step-hero"><div><p class="eyebrow">توقيع صاحب العمل</p><h1>شكرا لك</h1><p class="lead">سبق توقيعك على ميثاق ${esc(d.volunteer)} في ${esc(p.name || "")}. ما يحتاج منك شيء ثاني.</p></div></div></div>`;
+      host.innerHTML = `<div class="wrap step"><div class="step-hero"><div><p class="eyebrow">توقيع ${esc(L)}</p><h1>شكرا لك</h1><p class="lead">سبق توقيعك على ميثاق ${esc(d.volunteer)} في ${esc(p.name || "")}. ما يحتاج منك شيء ثاني.</p></div></div></div>`;
       $("#progressFill").style.width = "100%"; return;
     }
     host.innerHTML = `<div class="wrap step">
-      <div class="step-hero"><div><p class="eyebrow">توقيع صاحب العمل</p><h1>ميثاق التطوع</h1><p class="lead">السلام عليكم، طلب منك <strong style="font-weight:500">${esc(d.volunteer)}</strong> التوقيع على ميثاق التطوع في <strong style="font-weight:500">${esc(p.name || "")}</strong> لدى جمعية غراس لتنمية الطفل.</p></div></div>
+      <div class="step-hero"><div><p class="eyebrow">توقيع ${esc(L)}</p><h1>ميثاق التطوع</h1><p class="lead">السلام عليكم، طلب منك <strong style="font-weight:500">${esc(d.volunteer)}</strong> التوقيع على ميثاق التطوع في <strong style="font-weight:500">${esc(p.name || "")}</strong> لدى جمعية غراس لتنمية الطفل.</p></div></div>
       <div class="band" aria-hidden="true"></div>
       <div class="card"><h2 class="card-title">نص الميثاق</h2>
-        <div class="paper" tabindex="0" aria-label="نص الميثاق"><img class="paper-logo" src="assets/logo.png" alt="">${charterFor(d.person || {}, p, d.regId)}</div>
+        <div class="paper" tabindex="0" aria-label="نص الميثاق"><img class="paper-logo" src="assets/logo.png" alt="">${charterFor(d.person || {}, p, d.regId, { role: d.role, scheduleText: d.scheduleText || "", guardianName: d.guardianName || "" })}</div>
         <p class="read-more">الأجزاء المظللة بيانات المتطوع كما أدخلها.</p></div>
       <div class="card"><h2 class="card-title">توقيعك</h2><div class="grid">
-        <label class="agree" id="eAgreeBox"><input type="checkbox" id="eAgree"><span class="box" aria-hidden="true">${ic.tick}</span><span>اطلعت على الميثاق، وأوافق على تطوع ${esc(d.volunteer)} في هذا البرنامج.</span></label>
+        <label class="agree" id="eAgreeBox"><input type="checkbox" id="eAgree"><span class="box" aria-hidden="true">${ic.tick}</span><span>${G ? `بصفتي ولي أمر ${esc(d.volunteer)}، اطلعت على الميثاق وأوافق على تطوعه في هذا المشروع.` : `اطلعت على الميثاق، وأوافق على تطوع ${esc(d.volunteer)} في هذا البرنامج.`}</span></label>
         <div class="sigpad" id="eSig"></div>
         <button class="btn btn-ok" type="button" id="eGo">أوقّع وأوافق</button>
       </div></div></div>`;
@@ -562,7 +715,7 @@
       try {
         await T.call("employerSign", { etoken, signature: epad.toDataURL() });
         await K.courier.finish("وصل توقيعك"); await K.courier.hide();
-        host.innerHTML = `<div class="wrap step"><div class="step-hero"><div><p class="eyebrow">توقيع صاحب العمل</p><h1>شكرا لك</h1><p class="lead">وصل توقيعك، وانتقل طلب ${esc(d.volunteer)} للمشرف للاعتماد. ما يحتاج منك شيء ثاني.</p></div></div></div>`;
+        host.innerHTML = `<div class="wrap step"><div class="step-hero"><div><p class="eyebrow">توقيع ${esc(L)}</p><h1>شكرا لك</h1><p class="lead">وصل توقيعك، وانتقل طلب ${esc(d.volunteer)} ${d.role ? "لمدير المشروع" : "للمشرف للاعتماد"}. ما يحتاج منك شيء ثاني.</p></div></div></div>`;
         $("#progressFill").style.width = "100%"; window.scrollTo(0, 0);
       } catch (x) { await K.courier.hide(); K.toast(x.message, 4200); $("#eGo").disabled = false; }
     };
@@ -597,13 +750,34 @@
   async function startEdit(token, d) {
     try { await loadPrograms(); } catch (e) { K.toast(e.message); return; }
     S = blank();
-    Object.assign(S, { mode: "edit", token, regId: d.reg.regId, employerPhone: d.reg.employerPhoneFull || "", person: Object.assign({}, d.reg.person), programId: d.reg.programId, answers: Object.assign({}, d.reg.answers || {}), note: d.reg.note });
+    Object.assign(S, { mode: "edit", token, regId: d.reg.regId, employerPhone: d.reg.employerPhoneFull || "", person: Object.assign({}, d.reg.person), programId: d.reg.programId, answers: Object.assign({}, d.reg.answers || {}), note: d.reg.note,
+      roleId: d.reg.roleId || "", role: d.role || null, schedText: d.scheduleText || "", guardianName: d.reg.guardianName || "", guardianPhone: d.reg.guardianPhoneFull || "" });
     if (!program()) programs.push(d.program);
     S.kind = program().kind === "general" ? "general" : "program";
     show("screenSteps"); renderStep();
   }
+  // رابط الدعوة: index.html#j=<رمز المشروع>
+  async function startJoin(code) {
+    show("screenStatus");
+    $("#topbarTitle").textContent = "الانضمام لمشروع";
+    const host = $("#statusHost");
+    host.innerHTML = `<div class="wrap step"><div class="step-hero"><div><p class="eyebrow">دعوة للتطوع</p><h1>لحظة…</h1><p class="lead">نجيب تفاصيل المشروع</p></div></div></div>`;
+    let j;
+    try { j = await T.call("joinInfo", { code }); }
+    catch (e) {
+      host.innerHTML = `<div class="wrap step"><div class="step-hero"><div><p class="eyebrow">دعوة للتطوع</p><h1>ما قدرنا نفتح الدعوة</h1><p class="lead">${esc(e.message)}</p></div></div><button class="btn btn-primary" id="stHome">الرئيسية</button></div>`;
+      $("#stHome").onclick = goHome; return;
+    }
+    const dft = store.get(DRAFT, null);
+    S = dft && dft.inviteCode === code ? Object.assign(blank(), dft) : blank();
+    Object.assign(S, { inviteCode: code, join: j, programId: j.program.id, kind: "program", mode: "new" });
+    if (S.roleId && !(j.roles || []).some((r) => r.id === S.roleId)) S.roleId = "";
+    S.step = Math.min(S.step, steps().length - 1);
+    show("screenSteps"); renderStep();
+  }
   function resumeDraft() {
     const dft = store.get(DRAFT, null); if (!dft) return false;
+    if (dft.inviteCode) { startJoin(dft.inviteCode); return true; }
     loadPrograms().then(() => {
       S = Object.assign(blank(), dft);
       if (S.mode === "edit" && !program()) { store.del(DRAFT); goHome(); return; }
@@ -634,6 +808,7 @@
       if (t.id === "birthDate") updateAge(false);
       readPerson(); saveDraft();
     } else if (key === "details") {
+      if (t.id === "guardianPhone") t.value = T.toEn(t.value).replace(/\D/g, "").slice(0, 10);
       if (t.id === "q_q_hours") t.value = T.toEn(t.value).replace(/\D/g, "").slice(0, 1);
       readAnswers(); saveDraft(); const wh = $("#weeklyHint"); if (wh) wh.textContent = weeklyText();
     }
@@ -690,7 +865,9 @@
   fetchConfig().catch(() => {});
   const hashT = (location.hash.match(/[#&]t=([A-Za-z0-9]+)/) || [])[1];
   const hashE = (location.hash.match(/[#&]e=([A-Za-z0-9]+)/) || [])[1];
-  if (hashE) { history.replaceState(null, "", location.pathname); $("#homeLink").style.pointerEvents = "none"; openEmployer(hashE); }
+  const hashJ = (location.hash.match(/[#&]j=([a-f0-9]+)/) || [])[1];
+  if (hashJ) { history.replaceState(null, "", location.pathname); startJoin(hashJ); }
+  else if (hashE) { history.replaceState(null, "", location.pathname); $("#homeLink").style.pointerEvents = "none"; openEmployer(hashE); }
   else if (hashT) { history.replaceState(null, "", location.pathname); openStatus(hashT); }
   else goHome();
   if (!T.LIVE) console.info("تطوع غراس: وضع التجربة (بلا خادم)");

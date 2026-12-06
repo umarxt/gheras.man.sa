@@ -17,10 +17,14 @@
   // ——— ثوابت مشتركة (يطابقها Code.gs) ———
   const STATUS = {
     EMPLOYER: "بانتظار توقيع صاحب العمل",
+    GUARDIAN: "بانتظار توقيع ولي الأمر",
+    PM: "بانتظار مدير المشروع",
+    ASSIGNED: "مسكّن بانتظار الإرسال",
     PENDING: "بانتظار الاعتماد",
     CHANGES: "مطلوب تعديل",
     APPROVED: "معتمد",
-    REJECTED: "مرفوض"
+    REJECTED: "مرفوض",
+    ENDED: "منتهي"
   };
   const DAYS = ["الأحد", "الاثنين", "الثلاثاء", "الأربعاء", "الخميس", "الجمعة", "السبت"];
   const PERSON_FIELDS = [
@@ -44,7 +48,7 @@
     ["بيانات البرنامج", ["البرنامج", "المكان", "تاريخ_البداية", "تاريخ_النهاية", "الأيام", "الوقت", "الساعات"]],
     ["التسجيل", ["رقم_التسجيل", "تاريخ_التسجيل", "التاريخ"]],
     ["الاعتماد", ["اسم_المشرف", "صفة_المشرف", "تاريخ_الاعتماد"]],
-    ["المشروع والدور", ["الدور", "مهام_الدور", "ساعات_الدور", "ساعات_الأيام", "تكلفة_النقل", "تكلفة_الإعاشة", "التعامل_مع_الأطفال", "كود_المتطوع", "ولي_الأمر"]],
+    ["المشروع والدور", ["الدور", "مهام_الدور", "ساعات_الدور", "ساعات_الأيام", "تكلفة_النقل", "تكلفة_الإعاشة", "التعامل_مع_الأطفال", "أجر_الساعة", "كود_المتطوع", "ولي_الأمر"]],
     ["التواقيع (صور)", IMAGE_KEYS]
   ];
 
@@ -160,9 +164,25 @@
       "صفة_المشرف": appr ? appr.title : "",
       "تاريخ_الاعتماد": appr ? fmtDate(appr.date || new Date()) : ""
     });
+    m["ولي_الأمر"] = reg.guardianName || "";
+    m["كود_المتطوع"] = reg.code || "";
+    const role = reg.role;
+    if (role) {
+      const money = (v) => (Number(v) ? toAr(Math.round(Number(v) * 100) / 100) + " ريال" : "—");
+      const basis = COST_BASIS_TEXT[role.costBasis] || "";
+      m["الدور"] = role.title || "";
+      m["مهام_الدور"] = role.tasks || "";
+      m["ساعات_الدور"] = role.hours ? toAr(role.hours) + " ساعة" : "";
+      m["تكلفة_النقل"] = money(role.transport) + (Number(role.transport) ? basis : "");
+      m["تكلفة_الإعاشة"] = money(role.meal) + (Number(role.meal) ? basis : "");
+      m["التعامل_مع_الأطفال"] = role.childContact ? "نعم" : "لا";
+      m["أجر_الساعة"] = money(role.hourRate);
+      m["ساعات_الأيام"] = reg.scheduleText || "";
+    }
     (program.extras || []).forEach((x) => { if (x && x.k) m[phKey(x.k)] = x.v || ""; });
     return m;
   }
+  const COST_BASIS_TEXT = { day: " عن كل يوم حضور", hour: " عن كل ساعة", month: " شهريا", program: " للبرنامج كاملا" };
   function fillText(text, map) {
     return String(text || "").replace(/\{([^{}\n]{1,40})\}/g, (all, k) => {
       k = phKey(k);
@@ -620,5 +640,5 @@
     return { handle, reset: () => localStorage.removeItem(KEY) };
   })();
 
-  window.TG = { API, NATIONALITIES, FIELDS, PLATFORM_OPTS, LIMITS, splitPeriods, ageParts, arCount, ageSentence, W_AM, W_HOUR, maskEmail, maskPhone, loadXlsx, IMPORT_COLUMNS, normalizeImported, isoDate, LIVE, STATUS, DAYS, PERSON_FIELDS, IMAGE_KEYS, PLACEHOLDERS, call, toAr, toEn, esc, fmtDate, fmtTime, programTime, nationalityText, isSaudi, placeholderMap, fillText, phKey, readAsDataURL, compressImage, transparentPng, packFile, b64ToBlob, dataToB64, loadPdfLib, mergePdf, Mock };
+  window.TG = { API, NATIONALITIES, FIELDS, PLATFORM_OPTS, LIMITS, splitPeriods, ageParts, arCount, ageSentence, W_AM, W_HOUR, maskEmail, maskPhone, loadXlsx, IMPORT_COLUMNS, normalizeImported, isoDate, LIVE, STATUS, DAYS, PERSON_FIELDS, IMAGE_KEYS, PLACEHOLDERS, call, toAr, toEn, esc, fmtDate, fmtTime, programTime, nationalityText, isSaudi, placeholderMap, COST_BASIS_TEXT, fillText, phKey, readAsDataURL, compressImage, transparentPng, packFile, b64ToBlob, dataToB64, loadPdfLib, mergePdf, Mock };
 })();

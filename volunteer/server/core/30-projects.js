@@ -67,7 +67,7 @@ function scheduleTotals(prog) {
 function publicRole(r) {
   if (!r) return null;
   return { id: r.id, order: num(r.order), title: r.title, count: num(r.count), hours: num(r.hours), tasks: r.tasks || '',
-    transport: num(r.transport), meal: num(r.meal), costBasis: r.costBasis || 'day', childContact: r.childContact === YES };
+    transport: num(r.transport), meal: num(r.meal), costBasis: r.costBasis || 'day', childContact: r.childContact === YES, hourRate: num(r.hourRate) };
 }
 function* projectRoles(projectId) {
   return (yield DB.find('roles', { projectId: projectId })).sort(function (a, b) { return num(a.order) - num(b.order); });
@@ -208,14 +208,15 @@ function* saveRoles(projectId, list, totalHours, isNew) {
     const count = Math.round(num(x.count)); if (!(count >= 1 && count <= 5000)) fail('عدد المتطوعين في دور «' + title + '» غير صحيح');
     const hours = x.hours === '' || x.hours == null ? totalHours : round2(num(x.hours));
     if (!(hours >= 0 && hours <= 5000)) fail('ساعات دور «' + title + '» غير صحيحة');
-    const transport = round2(num(x.transport)), meal = round2(num(x.meal));
+    const transport = round2(num(x.transport)), meal = round2(num(x.meal)), hourRate = round2(num(x.hourRate));
+    if (hourRate < 0 || hourRate > 1000) fail('أجر الساعة في دور «' + title + '» غير صحيح');
     if (transport < 0 || meal < 0 || transport > 100000 || meal > 100000) fail('تكاليف دور «' + title + '» غير صحيحة');
     let r = x.id ? old.filter(function (o) { return o.id === x.id; })[0] : null;
     const isNewRole = !r;
     r = r || Object.assign(blankRow('roles'), { id: yield* newId('r'), projectId: projectId });
     Object.assign(r, { order: String(i), title: title, count: String(count), hours: String(hours || ''), tasks: str(x.tasks, 2000),
       transport: String(transport || ''), meal: String(meal || ''), costBasis: COST_BASIS.indexOf(x.costBasis) >= 0 ? x.costBasis : 'day',
-      childContact: x.childContact ? YES : NO, updated: now() });
+      childContact: x.childContact ? YES : NO, hourRate: String(hourRate || ''), updated: now() });
     if (isNewRole) yield DB.insert('roles', r); else yield DB.update('roles', r);
     keep[r.id] = 1; out.push(r);
   }

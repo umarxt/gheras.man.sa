@@ -537,3 +537,36 @@ body.stage-mode .mode-pill { color: rgba(255, 255, 255, .8); }
   .role-table td:nth-child(5)::before { content: "الإعاشة: "; color: var(--muted); font-size: 13px; }
   .role-table td:nth-child(6)::before { content: "مع الأطفال: "; color: var(--muted); font-size: 13px; }
 }
+
+/* ——— بوابة المتطوع (المرحلة الثانية) ——— */
+.role-card { grid-template-columns: 1fr auto; }
+.role-card .chips { margin-top: 10px; }
+.kpis { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
+.kpi { padding: 14px 12px; border-radius: var(--radius-md); background: var(--well); text-align: center; }
+.kpi b { display: block; font-size: 26px; font-weight: 600; color: var(--ink); line-height: 1.2; }
+.kpi span { font-size: 13px; color: var(--muted); }
+.sess-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.sess-list li { display: grid; grid-template-columns: minmax(110px, 1fr) auto auto; gap: 6px 14px; align-items: center; padding: 10px 14px; border-radius: var(--radius-md); background: var(--well); }
+.sess-d b { font-weight: 500; }
+.sess-d small { display: block; color: var(--muted); font-size: 13px; }
+.sess-t { color: var(--ink-2); font-size: 14px; }
+.sess-h { font-size: 14px; color: var(--ink-2); }
+@media (max-width: 560px) { .sess-list li { grid-template-columns: 1fr auto; } .sess-h { grid-column: 1 / -1; } }
+.prot-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 12px; }
+.prot-list > li { padding: 14px 16px; border-radius: var(--radius-md); background: var(--well); }
+.prot-h { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
+.prot-h strong { font-weight: 500; }
+.prot-ack { margin: 10px 0; font-size: 14px; line-height: 1.9; color: var(--ink-2); }
+.prot-up { margin-top: 8px; display: inline-flex; gap: 8px; align-items: center; cursor: pointer; }
+.st-chip { flex: none; border-radius: 980px; padding: 3px 11px; font-size: 13px; background: var(--chip); color: var(--ink-2); }
+.st-chip.ok { background: rgba(108, 189, 83, .16); color: #3D8A2A; }
+.st-chip.wait { background: rgba(39, 181, 193, .16); color: #137F88; }
+.st-chip.bad { background: var(--danger-bg); color: var(--danger); }
+.prot-mini { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 6px; }
+.prot-mini li { display: flex; justify-content: space-between; gap: 10px; align-items: center; font-size: 14px; }
+.task-list { display: grid; gap: 10px; }
+.task-row { display: flex; justify-content: space-between; gap: 14px; align-items: flex-start; padding: 12px 16px; border-radius: var(--radius-md); background: var(--well); }
+.task-row strong { font-weight: 500; }
+.task-row small { display: block; color: var(--muted); font-size: 13px; margin-top: 3px; }
+.task-end { display: flex; flex-direction: column; align-items: flex-end; gap: 6px; flex: none; }
+@media (max-width: 560px) { .task-row { flex-direction: column; } .task-end { flex-direction: row; align-items: center; } }

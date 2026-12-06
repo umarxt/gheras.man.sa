@@ -252,7 +252,7 @@ function* apiEmployerView(p) {
   const out = { signed: !!r[S.sig], volunteer: r.name, regId: r.regId, program: o, signer: x.kind, signerLabel: S.label,
     person: { name: per.name, nationalId: per.nationalId, nationality: per.nationality, nationalityName: per.nationalityName, gender: per.gender, birthDate: per.birthDate,
       phone: per.phone, email: per.email, city: per.city, district: per.district, qualification: per.qualification, major: per.major, employer: per.employer, jobTitle: per.jobTitle } };
-  if (prog.kind === 'project' && r.roleId) out.role = publicRole(yield DB.get('roles', r.roleId));
+  if (prog.kind === 'project' && r.roleId) { out.role = publicRole(yield DB.get('roles', r.roleId)); out.scheduleText = scheduleText(prog.schedule); }
   if (x.kind === 'guardian') out.guardianName = r.guardianName;
   return out;
 }
@@ -410,7 +410,9 @@ function* apiAdminLoad(p) {
 }
 
 function* apiRegDetail(p) {
-  const r = yield* regById(p.regId), prog = (yield* getProgram(r.programId)) || { name: r.programName, questions: [] };
+  const r = yield* regById(p.regId);
+  yield* assertRegAccess(p.who, r);
+  const prog = (yield* getProgram(r.programId)) || { name: r.programName, questions: [] };
   const files = J(r.files, {});
   const o = lightReg(r);
   Object.assign(o, { person: J(r.person, {}), answers: J(r.answers, {}), note: r.note, reason: r.reason,
@@ -420,7 +422,8 @@ function* apiRegDetail(p) {
     employerLink: r.status === STATUS.EMPLOYER && r.employerToken ? yield* employerLink(r) : '',
     guardianName: r.guardianName, guardianPhone: r.guardianPhone, guardianSignedAt: r.guardianSignedAt, guardianWaStatus: r.guardianWaStatus,
     guardianLink: r.status === STATUS.GUARDIAN && r.guardianToken ? yield* signerLink(r, 'guardian') : '',
-    pmBy: r.pmBy, pmAt: r.pmAt, sentAt: r.sentAt, platformStatus: r.platformStatus });
+    pmBy: r.pmBy, pmAt: r.pmAt, sentAt: r.sentAt, platformStatus: r.platformStatus, code: r.code, roleId: r.roleId,
+    age: ageOn(J(r.person, {}).birthDate, today()) });
   const out = { reg: o, program: publicProgram(prog, []) };
   if (r.roleId) { out.role = publicRole(yield DB.get('roles', r.roleId)); out.protection = yield* protectionStatus(r.nationalId); }
   return out;
@@ -428,6 +431,7 @@ function* apiRegDetail(p) {
 
 function* apiAdminFile(p) {
   const r = yield* regById(p.regId);
+  yield* assertRegAccess(p.who, r);
   if (p.kind === 'final') { if (!r.finalId) fail('لا توجد وثيقة معتمدة'); return yield* fileOut(r.finalId); }
   if (p.kind === 'draft') { yield* ensureDraft(r, yield* getProgram(r.programId)); return yield* fileOut(r.draftId); }
   if (p.kind === 'employer') { if (!r.employerId) fail('لم تُرفع وثيقة صاحب العمل'); return yield* fileOut(r.employerId); }
@@ -478,6 +482,7 @@ function* apiApprove(p) {
 
 function* apiRequestChanges(p) {
   const r = yield* regById(p.regId);
+  yield* assertRegAccess(p.who, r);
   if ([STATUS.PENDING, STATUS.EMPLOYER, STATUS.GUARDIAN, STATUS.PM, STATUS.ASSIGNED].indexOf(r.status) < 0) fail('لا يمكن طلب تعديل في هذه المرحلة');
   const note = String(p.note || '').trim(); if (!note) fail('اكتب الملاحظة');
   r.status = STATUS.CHANGES; r.note = note.slice(0, 2000); r.updated = now();
@@ -494,6 +499,7 @@ function* apiRequestChanges(p) {
 
 function* apiReject(p) {
   const r = yield* regById(p.regId);
+  yield* assertRegAccess(p.who, r);
   if (r.status === STATUS.APPROVED) fail('لا يمكن رفض تسجيل معتمد');
   const reason = String(p.reason || '').trim(); if (!reason) fail('اكتب السبب');
   r.status = STATUS.REJECTED; r.reason = reason.slice(0, 2000); r.updated = now();
@@ -768,9 +774,10 @@ function placeholderMap(person, prog, r, appr, role) {
     m['الدور'] = role.title || '';
     m['مهام_الدور'] = role.tasks || '';
     m['ساعات_الدور'] = role.hours ? toAr(role.hours) + ' ساعة' : '';
-    m['تكلفة_النقل'] = money(role.transport) + costBasisText(role.costBasis);
-    m['تكلفة_الإعاشة'] = money(role.meal) + costBasisText(role.costBasis);
+    m['تكلفة_النقل'] = money(role.transport) + (num(role.transport) ? costBasisText(role.costBasis) : '');
+    m['تكلفة_الإعاشة'] = money(role.meal) + (num(role.meal) ? costBasisText(role.costBasis) : '');
     m['التعامل_مع_الأطفال'] = role.childContact === YES ? 'نعم' : 'لا';
+    m['أجر_الساعة'] = num(role.hourRate) ? money(role.hourRate) : '—';
     m['ساعات_الأيام'] = scheduleText(J(prog.scheduleRaw || '', null) || prog.schedule || []);
   }
   (prog.extras || []).forEach(function (x) { if (x && x.k) m[String(x.k).trim().replace(/\s+/g, '_')] = x.v || ''; });
