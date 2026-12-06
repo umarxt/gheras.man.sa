@@ -3553,8 +3553,8 @@ route('dashboard', apiDashboard, ['programs', 'exec', 'finance', 'platform']);
 // ———— core/35-seed.js ————
 /* بيانات تجريبية لبيئة الاختبار فقط (كلها وهمية: أسماء أمثلة، جوالات 055…، آيبانات SA000…).
  * تنشئ حسابا لكل صلاحية، ومشرفا بختم، وصفوفا في ورقة Data، ومشروعين معمّدين:
- *   - الأول بدورين (أحدهما مع الأطفال) وساعات أيام مختلفة وتأكيد منتصف الدوام، وفيه ثلاثة متطوعين معتمدين
- *   - الثاني بلا تأكيد منتصف الدوام
+ *   - الأول بدورين (أحدهما مع الأطفال) وساعات أيام مختلفة وتأكيد منتصف الدوام، وفيه متطوعان معتمدان
+ *   - الثاني بلا تأكيد منتصف الدوام، وفيه متطوع معتمد
  * تُشغَّل من لوحة المحاكاة (simSeed) أو seedTest() في Apps Script، ومرة واحدة فقط. */
 
 const SEED_PNG = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
@@ -3635,21 +3635,22 @@ function* seedTestData(wipe) {
   yield* seedCall('projectSubmit', { id: p2.id }, pm);
   const inv2 = yield* seedCall('projectDecide', { id: p2.id, decision: 'approve' }, AD);
 
-  // ٤) متطوعان من ورقة Data وثالث جديد في دور «منسق» حتى الاعتماد
-  const code1 = String(inv1.inviteLink || '').split('#j=')[1];
-  const info = yield* seedCall('joinInfo', { code: code1 }, null);
-  const coord = info.roles.filter(function (r) { return r.title === 'منسق'; })[0];
-  const people = [SEED_DATA[0], SEED_DATA[1], ['1010000201', '', 'سعود عبدالله ناصر القحطاني', '0550001201']];
+  // ٤) متطوعان من ورقة Data في «منسق» بالمشروع الأول، وثالث جديد في المشروع الثاني، حتى الاعتماد
+  const code1 = String(inv1.inviteLink || '').split('#j=')[1], code2 = String(inv2.inviteLink || '').split('#j=')[1];
+  const info1 = yield* seedCall('joinInfo', { code: code1 }, null), info2 = yield* seedCall('joinInfo', { code: code2 }, null);
+  const coord = info1.roles.filter(function (r) { return r.title === 'منسق'; })[0];
+  const plan = [[SEED_DATA[0], p1.id, code1, coord.id], [SEED_DATA[1], p1.id, code1, coord.id],
+    [['1010000201', '', 'سعود عبدالله ناصر القحطاني', '0550001201'], p2.id, code2, info2.roles[0].id]];
   const regs = [];
-  for (let i = 0; i < people.length; i++) {
-    const x = people[i];
-    const s = yield* seedCall('submit', { programId: p1.id, inviteCode: code1, roleId: coord.id, signature: SEED_PNG, answers: {}, person: {
+  for (let i = 0; i < plan.length; i++) {
+    const x = plan[i][0];
+    const s = yield* seedCall('submit', { programId: plan[i][1], inviteCode: plan[i][2], roleId: plan[i][3], signature: SEED_PNG, answers: {}, person: {
       name: x[2], nationalId: x[0], nationality: 'سعودي', nationalityName: '', gender: 'ذكر', birthDate: '1996-03-1' + i, phone: x[3],
       email: 'v' + x[0] + '@example.com', city: 'الرياض', district: 'النرجس', qualification: 'بكالوريوس', major: 'تربية', employer: '', jobTitle: '' } }, null);
     yield* seedCall('pmAssign', { regId: s.regId }, pm);
-    yield* seedCall('pmSend', { projectId: p1.id, regIds: [s.regId] }, pm);
+    yield* seedCall('pmSend', { projectId: plan[i][1], regIds: [s.regId] }, pm);
     yield* seedCall('approve', { regId: s.regId, supervisorId: sup.id, code: '4321' }, AD);
-    regs.push({ regId: s.regId, name: x[2], token: s.token });
+    regs.push({ regId: s.regId, name: x[2], token: s.token, projectId: plan[i][1] });
   }
   const out = { at: now(), accounts: accounts, supervisorCode: '4321', projects: [
     { id: p1.id, name: 'مخيم غراس الشتوي (تجريبي)', invite: inv1.inviteLink, midCheck: true },

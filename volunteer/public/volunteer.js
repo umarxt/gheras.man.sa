@@ -37,7 +37,7 @@
   const isMinor = () => { if (!isProject()) return false; const a = T.ageParts(S.person.birthDate); return !!(a && a.y < minorAge()); };
   const general = () => programs.find((p) => p.kind === "general") || null;
   const needsEmployer = () => { const p = program(); return !!(p && p.employerSig && S.person.nationality && !T.isSaudi(S.person) && !isMinor()); };
-  const steps = () => (S.mode === "edit" ? ["person", "details", "charter"] : S.inviteCode ? ["person", "role", "details", "charter"] : ["person", "path", "details", "charter"]);
+  const steps = () => (S.mode === "edit" ? ["person", "details", "charter"] : S.inviteCode ? ["role", "person", "details", "charter"] : ["person", "path", "details", "charter"]);
 
   // ——— الشاشات ———
   function show(id) {
@@ -451,6 +451,7 @@
     if (key === "person") {
       const bad = validatePerson();
       if (bad.length) return focusBad(bad);
+      if (S.inviteCode && joinBlocked()) { K.toast(joinBlocked()); return; }
     }
     if (key === "path") {
       const kind = ($('input[name="kind"]:checked') || {}).value;
