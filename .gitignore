@@ -1,0 +1,15 @@
+# بيانات شخصية وبنكية — لا ترفع أبدا
+private/
+/private/
+**/private/
+
+# أسرار وبيئات محلية
+.env
+.env.*
+.dev.vars
+*.local.json
+
+# أدوات
+node_modules/
+.wrangler/
+backups/
