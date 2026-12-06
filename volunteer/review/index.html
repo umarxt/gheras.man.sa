@@ -1,0 +1,140 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>مراجعة المرحلة الثانية</title>
+<link rel="icon" href="app/assets/favicon-32.png">
+<style>
+/* VOICE عمل: قائمة مراجعة هادئة بجانب النظام الحقيقي
+   IDEA ورقة استلام الأعمال: بند وعلامة صح وملاحظة، والنظام نفسه مفتوح بجانبها
+   PICTURE النظام يعمل في الإطار الأيمن (بيئة اختبار ببيانات وهمية)
+   COLOUR أبيض وكحلي غراس #1C437D وفيروزي #27B5C1 للعلامات، وخلفية #EEF1F6
+   TYPE خط غراس (DIN Next Arabic) للكل
+   LAYOUT حاسب: النظام يمين ٦٢٪ والقائمة يسار؛ جوال: تبويبان «القائمة» و«النظام» */
+@font-face{font-family:"Gheras";src:url("app/assets/fonts/din-next-arabic.woff2") format("woff2");font-weight:100 900;font-display:swap}
+:root{color-scheme:light dark;--bg:light-dark(#EEF1F6,#0C1626);--surface:light-dark(#fff,#13213A);--well:light-dark(#F4F6FA,#0F1B30);--ink:light-dark(#14213A,#E7ECF5);--ink2:light-dark(#3A4559,#B8C3D6);--muted:light-dark(#6F6F6E,#8D9AB0);--line:light-dark(#DCE3EE,#22334F);--navy:light-dark(#1C437D,#7FA8E8);--teal:#27B5C1;--tealbg:light-dark(#E3F6F7,#123A40);--warn:light-dark(#8A5A00,#F0C46A);--warnbg:light-dark(#FFF4DC,#3A2E12);--ok:light-dark(#2E7D32,#8FD18F)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.6 "Gheras",system-ui,sans-serif;overflow:hidden}
+button{font:inherit;color:inherit;cursor:pointer}
+.app{display:grid;grid-template-columns:minmax(0,62fr) minmax(340px,38fr);height:100%}
+/* ——— النظام (يمين) ——— */
+.sys{display:flex;flex-direction:column;min-height:0;border-inline-end:1px solid var(--line)}
+.bar{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:10px 14px;background:var(--surface);border-bottom:1px solid var(--line)}
+.bar .where{flex:1;font-size:13px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.bar .where b{color:var(--ink);font-weight:500}
+.chip{border:1px solid var(--line);background:var(--well);border-radius:999px;padding:5px 12px;font-size:13px;white-space:nowrap}
+.chip:hover{border-color:var(--navy)}
+.chip[aria-pressed=true]{background:var(--navy);border-color:var(--navy);color:#fff}
+.clock{font-size:13px;color:var(--ink2);white-space:nowrap}
+.clock b{font-weight:600;color:var(--navy)}
+.stage{position:relative;flex:1;min-height:0;display:flex;justify-content:center;background:var(--bg)}
+.stage iframe{border:0;width:100%;height:100%;background:var(--bg)}
+.stage.phone{padding:14px 0}
+.stage.phone iframe{width:390px;max-width:100%;border-radius:22px;box-shadow:0 0 0 8px #0C1F3E,0 20px 50px rgba(12,31,62,.35)}
+/* ——— القائمة (يسار) ——— */
+.list{display:flex;flex-direction:column;min-height:0;background:var(--surface)}
+.head{padding:16px 18px 12px;border-bottom:1px solid var(--line)}
+.head h1{margin:0;font-size:22px;line-height:1.2;font-weight:600;color:var(--navy)}
+.head p{margin:4px 0 0;font-size:13px;color:var(--muted)}
+.prog{display:flex;align-items:center;gap:10px;margin-top:12px}
+.meter{flex:1;height:8px;border-radius:99px;background:var(--well);overflow:hidden}
+.meter i{display:block;height:100%;background:var(--teal);border-radius:99px;transition:width .3s}
+.prog span{font-size:13px;color:var(--ink2);white-space:nowrap}
+.tools{display:flex;gap:6px;flex-wrap:wrap;margin-top:12px}
+.items{flex:1;overflow-y:auto;padding:6px 18px 30px}
+.sec{margin-top:18px}
+.sec h2{font-size:15px;font-weight:600;margin:0 0 6px;color:var(--ink);display:flex;gap:8px;align-items:baseline}
+.sec h2 small{font-size:12.5px;font-weight:400;color:var(--muted)}
+.it{border:1px solid var(--line);border-radius:14px;padding:10px 12px;margin-top:8px;background:var(--surface)}
+.it.done{background:var(--tealbg);border-color:transparent}
+.row{display:flex;gap:10px;align-items:flex-start}
+.row input{width:20px;height:20px;margin-top:2px;flex:none;accent-color:var(--teal)}
+.row label{flex:1;cursor:pointer}
+.it.done .row label{color:var(--ink2)}
+.tag{display:inline-block;font-size:11.5px;padding:1px 8px;border-radius:99px;background:var(--warnbg);color:var(--warn);margin-inline-start:6px;vertical-align:2px}
+.tag.ok{background:var(--tealbg);color:var(--ok)}
+.hint{font-size:12.5px;color:var(--muted);margin:6px 30px 0 0}
+.acts{display:flex;gap:6px;flex-wrap:wrap;margin:8px 30px 0 0}
+.acts button{border:0;background:var(--well);color:var(--navy);border-radius:9px;padding:4px 10px;font-size:12.5px}
+.acts a{background:var(--well);color:var(--navy);border-radius:9px;padding:4px 10px;font-size:12.5px;text-decoration:none}
+.acts button:hover,.acts a:hover{background:var(--navy);color:#fff}
+.acts .note-btn{color:var(--muted)}
+.note{display:none;margin:8px 30px 0 0}
+.note textarea{width:100%;min-height:58px;border:1px solid var(--line);border-radius:10px;background:var(--well);color:var(--ink);font:inherit;font-size:14px;padding:8px}
+.it.has-note .note,.it.show-note .note{display:block}
+/* ——— طبقات ——— */
+.drawer{position:absolute;inset:0;background:var(--surface);z-index:5;display:none;flex-direction:column}
+.drawer.on{display:flex}
+.drawer header{display:flex;align-items:center;gap:10px;padding:12px 16px;border-bottom:1px solid var(--line)}
+.drawer header h3{margin:0;font-size:16px;font-weight:600;flex:1;unicode-bidi:plaintext;text-align:start}
+.drawer .body{flex:1;overflow:auto;padding:14px 16px}
+.x{border:0;background:var(--well);border-radius:9px;padding:5px 12px}
+.acc{width:100%;border-collapse:collapse;font-size:14px}
+.acc td{padding:8px 6px;border-bottom:1px solid var(--line);vertical-align:middle}
+.acc td:last-child{text-align:left}
+.acc .ph{direction:ltr;unicode-bidi:isolate;color:var(--muted);font-size:13px}
+.msg{border:1px solid var(--line);border-radius:12px;padding:10px 12px;margin-bottom:8px}
+.msg .m-h{display:flex;gap:8px;font-size:12.5px;color:var(--muted);flex-wrap:wrap}
+.msg .m-h b{color:var(--navy);font-weight:600}
+.msg p{margin:6px 0 0;font-size:14px;white-space:pre-wrap;overflow-wrap:anywhere}
+.sheet-tabs{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px}
+.xl{overflow:auto;max-height:100%}
+.xl table{border-collapse:collapse;font-size:12.5px}
+.xl td{border:1px solid var(--line);padding:3px 6px;white-space:nowrap}
+.pdfp canvas{display:block;max-width:100%;margin:0 auto 12px;box-shadow:0 2px 10px rgba(0,0,0,.15);background:#fff}
+.toast{position:fixed;bottom:18px;left:50%;transform:translateX(-50%);background:#0C1F3E;color:#fff;padding:10px 16px;border-radius:12px;font-size:14px;max-width:min(560px,92vw);z-index:20;opacity:0;pointer-events:none;transition:opacity .2s}
+.toast.on{opacity:1}
+.mtabs{display:none}
+@media(max-width:900px){
+  body{overflow:auto}
+  .app{display:block;height:auto}
+  .mtabs{display:flex;position:sticky;top:0;z-index:8;background:var(--surface);border-bottom:1px solid var(--line);padding:8px 12px;gap:8px}
+  .mtabs button{flex:1;border:0;border-radius:10px;padding:9px;background:var(--well)}
+  .mtabs button[aria-selected=true]{background:var(--navy);color:#fff}
+  .sys,.list{display:none;height:calc(100svh - 54px)}
+  body[data-m=sys] .sys,body[data-m=list] .list{display:flex}
+  .stage.phone{padding:0}.stage.phone iframe{box-shadow:none;border-radius:0}
+  .bar .where{display:none}.clock{white-space:normal;flex:1 1 100%}
+}
+@media(prefers-reduced-motion:reduce){.meter i{transition:none}}
+</style>
+</head>
+<body data-m="list">
+<nav class="mtabs" role="tablist"><button type="button" data-m="list" role="tab" aria-selected="true">القائمة</button><button type="button" data-m="sys" role="tab" aria-selected="false">النظام</button></nav>
+<div class="app">
+  <section class="sys" aria-label="النظام">
+    <div class="bar">
+      <span class="where" id="where">جار التشغيل…</span>
+      <span class="clock" id="clock"></span>
+      <button class="chip" type="button" id="phoneBtn" aria-pressed="false">عرض الجوال</button>
+      <button class="chip" type="button" id="msgBtn">الرسائل</button>
+      <button class="chip" type="button" id="accBtn">الحسابات</button>
+    </div>
+    <div class="stage" id="stage">
+      <iframe id="frame" title="منصة تطوع غراس — بيئة المراجعة"></iframe>
+      <div class="drawer" id="drawer"><header><h3 id="dTitle"></h3><span id="dTools"></span><button class="x" type="button" id="dClose">إغلاق</button></header><div class="body" id="dBody"></div></div>
+    </div>
+  </section>
+  <section class="list" aria-label="قائمة المراجعة">
+    <div class="head">
+      <h1>مراجعة المرحلة الثانية</h1>
+      <p>النظام على اليمين يعمل كاملا في هذه الصفحة كبيئة اختبار، ببيانات وهمية، ولا يتصل بالموقع الحقيقي ولا يرسل رسائل فعلية.</p>
+      <div class="prog"><div class="meter"><i id="meter"></i></div><span id="count"></span></div>
+      <div class="tools">
+        <button class="chip" type="button" id="copyBtn">نسخ النتيجة والملاحظات</button>
+        <button class="chip" type="button" id="resetBtn">ابدأ النظام من جديد</button>
+        <button class="chip" type="button" id="clearBtn">مسح العلامات</button>
+      </div>
+    </div>
+    <div class="items" id="items"></div>
+  </section>
+</div>
+<div class="toast" id="toast" role="status"></div>
+<script src="core.js"></script>
+<script src="host.js"></script>
+<script src="ui.js"></script>
+</body>
+</html>

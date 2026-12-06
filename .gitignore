@@ -17,3 +17,6 @@ backups/
 # تجربة محلية
 .data/
 volunteer/server/dist/
+
+# صفحة المراجعة (مولّدة)
+volunteer/.review/
