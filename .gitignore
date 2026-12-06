@@ -13,3 +13,7 @@ private/
 node_modules/
 .wrangler/
 backups/
+
+# تجربة محلية
+.data/
+volunteer/server/dist/

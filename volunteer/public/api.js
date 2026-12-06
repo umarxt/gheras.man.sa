@@ -3,7 +3,16 @@
 (function () {
   "use strict";
   const C = window.TG_CONFIG || {};
-  const LIVE = !!C.APPS_SCRIPT_URL;
+  // عنوان الخادم: تجربة محلية ← /api، ونطاق الاختبار ← TEST_API_URL، وغير ذلك ← API_URL أو APPS_SCRIPT_URL
+  // (بعد النقل إلى Cloudflare يصير API_URL = "/api" في الإنتاج والاختبار)
+  const API = (function () {
+    const host = location.hostname, q = location.search;
+    if (/[?&]mock\b/.test(q)) return "";
+    if (/^(localhost|127\.|0\.0\.0\.0)/.test(host) && !C.FORCE_REMOTE) return "/api";
+    if ((C.TEST_HOSTS || []).some((x) => x && host.indexOf(x) >= 0)) return C.TEST_API_URL || "";
+    return C.API_URL || C.APPS_SCRIPT_URL || "";
+  })();
+  const LIVE = !!API;
 
   // ——— ثوابت مشتركة (يطابقها Code.gs) ———
   const STATUS = {
@@ -326,7 +335,7 @@
     if (!LIVE) { await new Promise((r) => setTimeout(r, 350)); return Mock.handle(action, JSON.parse(JSON.stringify(data))); }
     let res;
     try {
-      res = await fetch(C.APPS_SCRIPT_URL, { method: "POST", body: JSON.stringify(Object.assign({ action }, data)) });
+      res = await fetch(API, { method: "POST", body: JSON.stringify(Object.assign({ action }, data)) });
     } catch (e) { throw new Error("تعذر الاتصال، تأكد من الإنترنت وحاول مرة أخرى"); }
     let j;
     try { j = await res.json(); } catch (e) { throw new Error("رد غير متوقع من الخادم"); }
@@ -610,5 +619,5 @@
     return { handle, reset: () => localStorage.removeItem(KEY) };
   })();
 
-  window.TG = { NATIONALITIES, FIELDS, PLATFORM_OPTS, LIMITS, splitPeriods, ageParts, arCount, ageSentence, W_AM, W_HOUR, maskEmail, maskPhone, loadXlsx, IMPORT_COLUMNS, normalizeImported, isoDate, LIVE, STATUS, DAYS, PERSON_FIELDS, IMAGE_KEYS, PLACEHOLDERS, call, toAr, toEn, esc, fmtDate, fmtTime, programTime, nationalityText, isSaudi, placeholderMap, fillText, phKey, readAsDataURL, compressImage, transparentPng, packFile, b64ToBlob, dataToB64, loadPdfLib, mergePdf, Mock };
+  window.TG = { API, NATIONALITIES, FIELDS, PLATFORM_OPTS, LIMITS, splitPeriods, ageParts, arCount, ageSentence, W_AM, W_HOUR, maskEmail, maskPhone, loadXlsx, IMPORT_COLUMNS, normalizeImported, isoDate, LIVE, STATUS, DAYS, PERSON_FIELDS, IMAGE_KEYS, PLACEHOLDERS, call, toAr, toEn, esc, fmtDate, fmtTime, programTime, nationalityText, isSaudi, placeholderMap, fillText, phKey, readAsDataURL, compressImage, transparentPng, packFile, b64ToBlob, dataToB64, loadPdfLib, mergePdf, Mock };
 })();

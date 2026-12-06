@@ -1,0 +1,11 @@
+{
+  "name": "tatawwu-gheras",
+  "private": true,
+  "description": "منصة تطوع غراس — جمعية غراس لتنمية الطفل",
+  "scripts": {
+    "build": "node server/build.mjs",
+    "templates": "node server/build.mjs --templates",
+    "test": "node server/build.mjs && node --test server/test/*.test.cjs",
+    "dev": "node server/build.mjs && node server/dev.mjs"
+  }
+}

@@ -1,45 +1,232 @@
 /**
  * تطوع غراس — جمعية غراس لتنمية الطفل
- * الخادم: يستقبل التسجيلات من الموقع، ويحفظها في هذا الملف (قوقل شيتس)، ويحفظ الملفات والوثائق في Google Drive،
- * ويولد الميثاق من قالب Word أو Google Docs، ويرسل الإيميلات من حساب prog@gheras.sa.
+ * ملف مولّد آليا (Google Apps Script). لا تعدّله هنا: عدّل server/core أو server/adapters ثم شغّل  node volunteer/server/build.mjs
+ * طريقة التركيب في volunteer/README.md
+ */
+// ———— core/00-runtime.js ————
+/* تطوع غراس — النواة المشتركة بين الاستضافات (Apps Script الآن، وCloudflare بعد النقل).
  *
- * طريقة التركيب في ملف README.md داخل مجلد volunteer.
+ * كل منطق الخادم مكتوب هنا مرة واحدة. الوصول إلى قاعدة البيانات والملفات والبريد والواتساب والذاكرة المؤقتة
+ * والقفل وتوليد الميثاق يتم عبر «تأثيرات» (effects): الدالة المولِّدة تكتب  const r = yield DB.get('regs', id)
+ * والمحوّل (adapter) الخاص بكل استضافة ينفّذ التأثير:
+ *   - Apps Script: تنفيذ متزامن على Sheets وDrive وMailApp      (server/adapters/gas.js)
+ *   - Cloudflare:  تنفيذ غير متزامن على D1 وR2 وGmail API        (server/adapters/cf.js)
+ *   - الذاكرة:     للتجربة المحلية والاختبارات                   (server/adapters/memory.js)
+ * فلا يتغير عند النقل إلا ملف المحوّل.
+ *
+ * الملفات تُدمج بترتيب أسمائها في ملف واحد (server/build.mjs)، فلا توجد import/export هنا.
+ * القيود: لا تستخدم ?. ولا ?? (توافق Apps Script)، ولا تستدعِ واجهات المنصة مباشرة.
  */
 
-// ===================== الإعدادات =====================
-const CONFIG = {
-  // رمز دخول لوحة الإدارة عند أول تشغيل لـ setup (تقدر تغيّره بعدها من صفحة الإعدادات في اللوحة)
-  ADMIN_CODE: 'gheras-2026',
-  // بريد التنبيهات الافتراضي (يتغير من لوحة الإدارة)
-  ALERT_EMAIL: 'prog@gheras.sa',
-  // رابط الموقع على Netlify، مثال: https://tatawwu-gheras.netlify.app/  (تُبنى منه روابط المتابعة في الإيميلات)
-  SITE_URL: '',
-  // اسم المجلد الرئيسي في Google Drive
-  ROOT_FOLDER: 'تطوع غراس',
-  ORG_NAME: 'جمعية غراس لتنمية الطفل',
-  SENDER_NAME: 'تطوع غراس',
-  MAX_FILE_MB: 10,
-  TZ: 'Asia/Riyadh',
-  // الواتساب عبر Kapso: المفتاح ومعرف الرقم يُضبطان من «الإعدادات» في اللوحة (لا تكتب المفتاح هنا)
-  WA_URL: 'https://api.kapso.ai/meta/whatsapp/v24.0/{phone_number_id}/messages',
-  WA_KEY_HEADER: 'X-API-Key',
-  WA_TEMPLATE: 'employer_signature',
-  WA_LANG: 'ar',
-  // حد البحث برقم الهوية (لمنع سحب بيانات المتطوعين جماعيا): عدد مرات البحث كل ١٠ دقائق
-  LOOKUP_LIMIT: 120
+// ===================== مشغّل التأثيرات =====================
+function fx(op) { return { fx: op, a: Array.prototype.slice.call(arguments, 1) }; }
+function isGen(v) { return v && typeof v.next === 'function' && typeof v.throw === 'function'; }
+
+// تنفيذ متزامن (Apps Script والاختبارات)
+function runSync(it, exec) {
+  let input, err, threw = false;
+  for (;;) {
+    const step = threw ? it.throw(err) : it.next(input);
+    threw = false;
+    if (step.done) return step.value;
+    try { input = exec(step.value); } catch (e) { err = e; threw = true; }
+  }
+}
+// تنفيذ غير متزامن (Cloudflare)
+async function runAsync(it, exec) {
+  let input, err, threw = false;
+  for (;;) {
+    const step = threw ? it.throw(err) : it.next(input);
+    threw = false;
+    if (step.done) return step.value;
+    try { input = await exec(step.value); } catch (e) { err = e; threw = true; }
+  }
+}
+
+// ===================== التأثيرات =====================
+const DB = {
+  all: function (t) { return fx('db.all', t); },
+  get: function (t, id) { return fx('db.get', t, String(id == null ? '' : id)); },
+  // مطابقة تامة لكل الحقول المعطاة: DB.find('regs', { programId: 'p1' })
+  find: function (t, where) { return fx('db.find', t, where || {}); },
+  one: function (t, where) { return fx('db.one', t, where || {}); },
+  insert: function (t, row) { return fx('db.insert', t, row); },
+  update: function (t, row) { return fx('db.update', t, row); },
+  // حفظ عدة صفوف دفعة واحدة: الموجود يُحدَّث والجديد يُضاف
+  save: function (t, rows) { return fx('db.save', t, rows || []); },
+  remove: function (t, id) { return fx('db.remove', t, String(id)); },
+  count: function (t) { return fx('db.count', t); }
+};
+// الملفات: المعرف الذي يرجع يُحفظ في الصفوف. المحتوى دائما base64
+const Files = {
+  put: function (folder, name, mime, b64, sub) { return fx('file.put', folder, name, mime, b64, sub || ''); },
+  get: function (id) { return fx('file.get', id); },          // { b64, mime, name } أو null
+  del: function (id) { return fx('file.del', id); },
+  url: function (id) { return fx('file.url', id); }           // رابط للإدارة (Drive) أو ''
+};
+// إعدادات وقيم صغيرة (خصائص السكربت الآن، وجدول kv في D1)
+const KV = {
+  get: function (k) { return fx('kv.get', k); },
+  set: function (k, v) { return fx('kv.set', k, v == null ? '' : String(v)); },
+  all: function () { return fx('kv.all'); }
+};
+const Cache = {
+  get: function (k) { return fx('cache.get', k); },
+  put: function (k, v, ttl) { return fx('cache.put', k, String(v), ttl || 600); },
+  del: function (k) { return fx('cache.del', k); }
+};
+const Lock = {
+  on: function () { return fx('lock.on'); },
+  off: function () { return fx('lock.off'); }
+};
+const Net = {
+  // { status, text }
+  fetch: function (url, opt) { return fx('net.fetch', url, opt || {}); }
+};
+const Mail = {
+  // { to, subject, html, name, attachments: [{ b64, mime, name }] }
+  send: function (m) { return fx('mail.send', m); }
+};
+// الميثاق والقوالب (Google Docs الآن وبعد النقل عبر Google API)
+const Docs = {
+  render: function (job) { return fx('docs.render', job); },        // → { b64, mime }
+  importWord: function (file, name) { return fx('docs.import', file, name); }, // → templateId
+  check: function (id) { return fx('docs.check', id); },            // → { name } أو خطأ
+  text: function (id) { return fx('docs.text', id); },
+  defaultTemplate: function () { return fx('docs.default'); }
+};
+// نسخة ورقة البرنامج في الشيت (Apps Script فقط، وفي Cloudflare لا تفعل شيئا)
+const Mirror = { program: function (r, prog) { return fx('mirror.program', r, prog); } };
+const Sys = {
+  log: function (m) { return fx('sys.log', m); },
+  env: function () { return fx('sys.env'); },               // 'prod' | 'test' | 'dev'
+  realNow: function () { return fx('sys.now'); },           // الوقت الفعلي (ms)
+  backup: function (label) { return fx('sys.backup', label); },
+  uuid: function () { return fx('sys.uuid'); },
+  sha256: function (s) { return fx('sys.sha256', s); }       // base64
 };
 
-// ===================== الثوابت =====================
+// ===================== أخطاء ونتائج =====================
+function fail(msg, code) { const e = new Error(msg); e.user = true; if (code) e.code = code; throw e; }
+
+// ===================== أدوات عامة (بلا تأثيرات) =====================
+const YES = 'نعم', NO = 'لا';
+const TZ = 'Asia/Riyadh';
+function J(s, d) { if (s && typeof s === 'object') return s; try { const v = JSON.parse(s); return v == null ? d : v; } catch (e) { return d; } }
+function str(v, n) { return String(v == null ? '' : v).replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g, '').trim().slice(0, n || 500); }
+function digits(v) {
+  return String(v == null ? '' : v).replace(/[٠-٩]/g, function (d) { return '٠١٢٣٤٥٦٧٨٩'.indexOf(d); })
+    .replace(/[۰-۹]/g, function (d) { return '۰۱۲۳۴۵۶۷۸۹'.indexOf(d); }).replace(/\D/g, '');
+}
+function num(v, d) { const n = Number(String(v == null ? '' : v).replace(/[٠-٩]/g, function (x) { return '٠١٢٣٤٥٦٧٨٩'.indexOf(x); }).replace(/[^\d.\-]/g, '')); return isFinite(n) && String(v).trim() !== '' ? n : (d == null ? 0 : d); }
+function h(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
+function toAr(v) { return String(v == null ? '' : v).replace(/\d/g, function (d) { return '٠١٢٣٤٥٦٧٨٩'[d]; }); }
+function pad2(n) { return ('0' + n).slice(-2); }
+function firstName(n) { return String(n || '').split(/\s+/)[0] || ''; }
+function clone(o) { return JSON.parse(JSON.stringify(o)); }
+function round2(n) { return Math.round(Number(n || 0) * 100) / 100; }
+function okPhone(p) { return /^05\d{8}$/.test(p); }
+function okEmail(e) { return /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(e); }
+function okId(id) { return /^[12]\d{9}$/.test(id); }
+function maskEmail(e) { const a = String(e).split('@'); if (a.length < 2) return ''; const d = a[1].split('.'); return a[0].slice(0, 2) + '•••@' + d[0].slice(0, 1) + '•••.' + d.slice(1).join('.'); }
+function maskPhone(p) { p = String(p || ''); return p ? p.slice(0, 3) + '•••' + p.slice(-4) : ''; }
+function maskIban(v) { v = String(v || '').replace(/\s/g, ''); return v ? v.slice(0, 4) + '••••' + v.slice(-4) : ''; }
+
+// معرفات عشوائية: من uuid يولده المحوّل
+function* newToken() { return ((yield Sys.uuid()) + (yield Sys.uuid())).replace(/-/g, ''); }
+function* newId(prefix) { return (prefix || '') + (yield Sys.uuid()).replace(/-/g, '').slice(0, 10); }
+function* hash(s) { const salt = (yield KV.get('SALT')) || ''; return yield Sys.sha256(salt + '|' + s); }
+
+// ———— core/01-clock.js ————
+/* الوقت بتوقيت الرياض (UTC+3 دائما، بلا توقيت صيفي)، مع محاكاة الوقت في بيئة الاختبار فقط.
+ * يُضبط NOW_MS في بداية كل طلب أو مهمة مجدولة (beginRequest)، والدوال المتزامنة تقرأ منه. */
+let NOW_MS = Date.now();
+let ENV = 'prod';
+let SIM = null; // { base, setAt, frozen, lat, lng } في بيئة الاختبار فقط
+const RIYADH_OFFSET = 3 * 3600000;
+
+function* beginRequest() {
+  ENV = (yield Sys.env()) || 'prod';
+  const real = yield Sys.realNow();
+  SIM = ENV === 'prod' ? null : J(yield KV.get('SIM'), null);
+  NOW_MS = simNow(real);
+  return NOW_MS;
+}
+function simNow(real) {
+  if (!SIM || !SIM.base) return real;
+  return SIM.frozen ? SIM.base : SIM.base + (real - (SIM.setAt || real));
+}
+function nowMs() { return NOW_MS; }
+function isTest() { return ENV !== 'prod'; }
+
+// أجزاء التاريخ بتوقيت الرياض
+function rParts(ms) {
+  const d = new Date((ms == null ? NOW_MS : ms) + RIYADH_OFFSET);
+  return { y: d.getUTCFullYear(), m: d.getUTCMonth() + 1, d: d.getUTCDate(), H: d.getUTCHours(), M: d.getUTCMinutes(), wd: d.getUTCDay() };
+}
+function now(ms) { const p = rParts(ms); return p.y + '-' + pad2(p.m) + '-' + pad2(p.d) + ' ' + pad2(p.H) + ':' + pad2(p.M); }
+function today(ms) { return now(ms).slice(0, 10); }
+// 'yyyy-MM-dd' + 'HH:mm' بتوقيت الرياض → ms
+function toMs(date, time) {
+  const a = String(date).match(/^(\d{4})-(\d{2})-(\d{2})/); if (!a) return NaN;
+  const t = String(time || '00:00').match(/^(\d{1,2}):(\d{2})/) || [0, 0, 0];
+  return Date.UTC(+a[1], +a[2] - 1, +a[3], +t[1], +t[2]) - RIYADH_OFFSET;
+}
+// 'yyyy-MM-dd HH:mm' → ms
+function stampMs(s) { const m = String(s || '').match(/^(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2})/); return m ? toMs(m[1], m[2]) : NaN; }
+function addDays(date, n) { const ms = toMs(date, '12:00') + n * 86400000; return today(ms); }
+function weekday(date) { return rParts(toMs(date, '12:00')).wd; }
+function daysBetween(a, b) { return Math.round((toMs(b, '12:00') - toMs(a, '12:00')) / 86400000); }
+function minToTime(n) { n = ((n % 1440) + 1440) % 1440; return pad2(Math.floor(n / 60)) + ':' + pad2(n % 60); }
+function timeToMin(t) { const m = String(t || '').match(/^(\d{1,2}):(\d{2})/); return m ? +m[1] * 60 + +m[2] : null; }
+const DAYS = ['الأحد', 'الاثنين', 'الثلاثاء', 'الأربعاء', 'الخميس', 'الجمعة', 'السبت'];
+
+function fmtDate(v) {
+  if (!v) return '';
+  if (typeof v === 'number') v = today(v);
+  if (v instanceof Date) v = today(v.getTime());
+  const m = String(v).match(/^(\d{4})-(\d{2})-(\d{2})/);
+  return m ? toAr(m[3] + '/' + m[2] + '/' + m[1]) : String(v);
+}
+function fmtTime(v) {
+  if (!v) return '';
+  const p = String(v).split(':'), hh = Number(p[0]), mm = Number(p[1] || 0);
+  if (isNaN(hh)) return String(v);
+  return toAr(((hh + 11) % 12 + 1) + ':' + pad2(mm)) + (hh < 12 ? ' ص' : ' م');
+}
+function ageOn(birth, date) {
+  const b = String(birth || '').match(/^(\d{4})-(\d{2})-(\d{2})/), d = String(date || today()).match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (!b || !d) return null;
+  let a = +d[1] - +b[1];
+  if (+d[2] < +b[2] || (+d[2] === +b[2] && +d[3] < +b[3])) a--;
+  return a;
+}
+
+// ———— core/02-schema.js ————
+/* مخطط البيانات: مصدر واحد للجداول.
+ * - في Apps Script: كل جدول ورقة في الشيت باسم name، والعمود الأول عنوانه label.
+ * - في D1: جدول باسم key وأعمدة نصية بأسماء المفاتيح (server/adapters/cf.js يولّد CREATE TABLE منه).
+ * كل القيم نصوص (كما في المرحلة الأولى)، والنواة تحوّلها عند القراءة.
+ * لا تغيّر ترتيب الأعمدة القائمة ولا تحذف منها: أضف الجديد في آخر القائمة فقط. */
+
 const STATUS = {
   EMPLOYER: 'بانتظار توقيع صاحب العمل',
+  GUARDIAN: 'بانتظار توقيع ولي الأمر',
+  PM: 'بانتظار مدير المشروع',
+  ASSIGNED: 'مسكّن بانتظار الإرسال',
   PENDING: 'بانتظار الاعتماد',
   CHANGES: 'مطلوب تعديل',
   APPROVED: 'معتمد',
-  REJECTED: 'مرفوض'
+  REJECTED: 'مرفوض',
+  ENDED: 'منتهي'
 };
 const OLD_EMPLOYER = 'بانتظار وثيقة صاحب العمل';
-const YES = 'نعم', NO = 'لا';
-const DAYS = ['الأحد', 'الاثنين', 'الثلاثاء', 'الأربعاء', 'الخميس', 'الجمعة', 'السبت'];
+const PROJECT = { DRAFT: 'مسودة', SUBMITTED: 'بانتظار التعميد', RETURNED: 'معاد للتعديل', APPROVED: 'معمّد', CLOSED: 'منتهي' };
+const ROLES = {
+  admin: 'الإدارة', pm: 'مدير مشروع', deputy: 'نائب مدير مشروع', platform: 'مسؤول المنصة الوطنية',
+  programs: 'مدير إدارة البرامج والأثر التنموي', exec: 'المدير التنفيذي', finance: 'المالية'
+};
+
 const PERSON_FIELDS = [
   ['name', 'الاسم الرباعي', 'الاسم'],
   ['nationalId', 'رقم الهوية أو الإقامة', 'رقم_الهوية'],
@@ -55,19 +242,10 @@ const PERSON_FIELDS = [
   ['employer', 'جهة العمل', 'جهة_العمل'],
   ['jobTitle', 'المسمى الوظيفي', 'المسمى_الوظيفي']
 ];
-const IMAGE_KEYS = ['توقيع_المتطوع', 'توقيع_صاحب_العمل', 'الختم', 'توقيع_المشرف'];
-const FOLDERS = {
-  templates: 'القوالب',
-  signatures: 'التواقيع والختم',
-  drafts: 'الميثاق بتوقيع المتطوع',
-  employer: 'وثائق صاحب العمل',
-  attachments: 'مرفقات المتطوعين',
-  approved: 'الوثائق المعتمدة',
-  tmp: 'مؤقت'
-};
 
-const SHEETS = {
-  regs: { name: 'التسجيلات', cols: [
+const TABLES = {
+  // ——— المرحلة الأولى (الأوراق القائمة) ———
+  regs: { name: 'التسجيلات', pk: 'regId', cols: [
     ['regId', 'رقم التسجيل'], ['created', 'تاريخ التسجيل'], ['status', 'الحالة'], ['programName', 'البرنامج'],
     ['name', 'الاسم'], ['nationalId', 'رقم الهوية'], ['phone', 'الجوال'], ['email', 'البريد'], ['nationality', 'الجنسية'],
     ['employerRequired', 'يحتاج صاحب العمل'], ['answersText', 'الإجابات'], ['finalUrl', 'رابط الوثيقة المعتمدة'],
@@ -77,23 +255,350 @@ const SHEETS = {
     ['signatureId', 'ملف توقيع المتطوع'], ['draftId', 'ملف الميثاق'], ['employerId', 'ملف صاحب العمل'],
     ['employerMime', 'نوع ملف صاحب العمل'], ['finalId', 'ملف الوثيقة المعتمدة'],
     ['employerPhone', 'جوال صاحب العمل'], ['employerToken', 'رمز توقيع صاحب العمل'], ['employerSigId', 'ملف توقيع صاحب العمل'],
-    ['employerSignedAt', 'تاريخ توقيع صاحب العمل'], ['waStatus', 'حالة رسالة الواتساب']
+    ['employerSignedAt', 'تاريخ توقيع صاحب العمل'], ['waStatus', 'حالة رسالة الواتساب'],
+    // المرحلة الثانية
+    ['roleId', 'معرف الدور'], ['roleTitle', 'الدور'], ['guardianRequired', 'يحتاج ولي الأمر'], ['guardianName', 'اسم ولي الأمر'],
+    ['guardianPhone', 'جوال ولي الأمر'], ['guardianToken', 'رمز توقيع ولي الأمر'], ['guardianSigId', 'ملف توقيع ولي الأمر'],
+    ['guardianSignedAt', 'تاريخ توقيع ولي الأمر'], ['guardianWaStatus', 'حالة واتساب ولي الأمر'],
+    ['pmBy', 'وافق مدير المشروع'], ['pmAt', 'تاريخ موافقة مدير المشروع'], ['sentAt', 'تاريخ الإرسال للإدارة'],
+    ['platformStatus', 'حالة المنصة الوطنية'], ['platformUpdated', 'تحديث حالة المنصة'], ['endedAt', 'تاريخ الانتهاء'],
+    ['teamId', 'الفريق التطوعي (لاحقا)'], ['code', 'كود المتطوع']
   ] },
-  programs: { name: 'البرامج', cols: [
+  programs: { name: 'البرامج', pk: 'id', cols: [
     ['id', 'المعرف'], ['order', 'الترتيب'], ['state', 'الحالة'], ['kind', 'النوع'], ['name', 'الاسم'], ['desc', 'الوصف'],
     ['location', 'المكان'], ['startDate', 'تاريخ البداية'], ['endDate', 'تاريخ النهاية'], ['days', 'الأيام'],
     ['timeFrom', 'الوقت من'], ['timeTo', 'الوقت إلى'], ['hours', 'الساعات'], ['seats', 'المقاعد'], ['gender', 'الفئة'],
     ['employerSig', 'توقيع صاحب العمل لغير السعوديين'], ['extras', 'تفاصيل إضافية (لا تعدل)'], ['questions', 'الأسئلة (لا تعدل)'],
     ['templateId', 'معرف القالب'], ['templateName', 'اسم القالب'], ['charterText', 'نص القالب'], ['image', 'الصورة'], ['updated', 'آخر تحديث'],
-    ['platform', 'بيانات منصة التطوع (لا تعدل)']
+    ['platform', 'بيانات منصة التطوع (لا تعدل)'],
+    // المرحلة الثانية: المشروع
+    ['managerId', 'مدير المشروع'], ['deputyId', 'نائب مدير المشروع'], ['projStatus', 'حالة المشروع'], ['gherasProgram', 'برنامج غراس'],
+    ['size', 'حجم المبادرة'], ['schedule', 'ساعات الأيام (لا تعدل)'], ['geo', 'النطاق الجغرافي (لا تعدل)'], ['midCheck', 'تأكيد منتصف الدوام'],
+    ['inviteCode', 'رمز الدعوة'], ['submittedAt', 'تاريخ طلب التنفيذ'], ['projApprovedAt', 'تاريخ التعميد'], ['projApprovedBy', 'عمّده'],
+    ['returnNote', 'ملاحظة الإعادة'], ['clonedFrom', 'منسوخ من'], ['createdBy', 'أنشأه'], ['created', 'تاريخ الإنشاء']
   ] },
-  volunteers: { name: 'المتطوعون', cols: PERSON_FIELDS.map(function (f) { return [f[0], f[1]]; })
-    .concat([['nationalityName', 'اسم الجنسية'], ['created', 'أول تسجيل'], ['updated', 'آخر تحديث'], ['source', 'المصدر']]) },
-  supervisors: { name: 'المشرفون', cols: [
+  volunteers: { name: 'المتطوعون', pk: 'nationalId', cols: PERSON_FIELDS.map(function (f) { return [f[0], f[1]]; })
+    .concat([['nationalityName', 'اسم الجنسية'], ['created', 'أول تسجيل'], ['updated', 'آخر تحديث'], ['source', 'المصدر'],
+      ['code', 'كود المتطوع'], ['teamId', 'الفريق التطوعي (لاحقا)']]) },
+  supervisors: { name: 'المشرفون', pk: 'id', cols: [
     ['id', 'المعرف'], ['name', 'الاسم'], ['title', 'الصفة'], ['codeHash', 'رمز الاعتماد (مشفر)'],
     ['signatureId', 'ملف التوقيع'], ['active', 'نشط'], ['updated', 'آخر تحديث']
+  ] },
+
+  // ——— المرحلة الثانية ———
+  staff: { name: 'الحسابات', pk: 'id', cols: [
+    ['id', 'المعرف'], ['name', 'الاسم'], ['phone', 'الجوال'], ['email', 'البريد'], ['nationalId', 'رقم الهوية'],
+    ['roles', 'الصلاحيات'], ['title', 'الصفة'], ['active', 'نشط'], ['created', 'تاريخ الإنشاء'], ['updated', 'آخر تحديث'], ['lastLogin', 'آخر دخول']
+  ] },
+  sessions: { name: 'الجلسات', pk: 'token', cols: [
+    ['token', 'الرمز'], ['who', 'الحساب'], ['kind', 'النوع'], ['created', 'الإنشاء'], ['expires', 'الانتهاء']
+  ] },
+  links: { name: 'روابط الدخول', pk: 'token', cols: [
+    ['token', 'الرمز'], ['who', 'الحساب'], ['purpose', 'الغرض'], ['ref', 'المرجع'], ['created', 'الإنشاء'], ['expires', 'الانتهاء'], ['usedAt', 'الاستخدام']
+  ] },
+  roles: { name: 'الأدوار', pk: 'id', cols: [
+    ['id', 'المعرف'], ['projectId', 'المشروع'], ['order', 'الترتيب'], ['title', 'الدور'], ['count', 'العدد'], ['hours', 'الساعات خلال البرنامج'],
+    ['tasks', 'المهام'], ['transport', 'تكلفة النقل'], ['meal', 'تكلفة الإعاشة'], ['costBasis', 'أساس التكلفة'], ['childContact', 'تعامل مباشر مع الأطفال'],
+    ['updated', 'آخر تحديث']
+  ] },
+  tasks: { name: 'المهام الطارئة', pk: 'id', cols: [
+    ['id', 'المعرف'], ['projectId', 'المشروع'], ['title', 'المهمة'], ['date', 'التاريخ'], ['timeFrom', 'من'], ['timeTo', 'إلى'], ['hours', 'الساعات'],
+    ['reason', 'المبرر'], ['regs', 'المتطوعون (لا تعدل)'], ['status', 'الحالة'], ['requestedBy', 'طلبها'], ['requestedAt', 'تاريخ الطلب'],
+    ['decidedBy', 'قرار'], ['decidedAt', 'تاريخ القرار'], ['note', 'ملاحظة']
+  ] },
+  attendance: { name: 'الحضور', pk: 'id', cols: [
+    ['id', 'المعرف'], ['regId', 'رقم التسجيل'], ['nationalId', 'رقم الهوية'], ['projectId', 'المشروع'], ['date', 'التاريخ'],
+    ['kind', 'النوع'], ['taskId', 'المهمة'], ['schedFrom', 'الموعد من'], ['schedTo', 'الموعد إلى'], ['schedHours', 'ساعات الموعد'],
+    ['inAt', 'وقت الحضور'], ['inGeo', 'موقع الحضور'], ['outAt', 'وقت الخروج'], ['outGeo', 'موقع الخروج'], ['midAt', 'تأكيد المنتصف'],
+    ['method', 'الطريقة'], ['status', 'الحالة'], ['hours', 'الساعات المحتسبة'], ['note', 'ملاحظة'], ['by', 'بواسطة'], ['updated', 'آخر تحديث'],
+    ['alerts', 'التنبيهات (لا تعدل)']
+  ] },
+  protReqs: { name: 'متطلبات الحماية', pk: 'id', cols: [
+    ['id', 'المعرف'], ['order', 'الترتيب'], ['title', 'المتطلب'], ['desc', 'الوصف'], ['needsFile', 'يحتاج مرفقا'], ['validMonths', 'مدة الصلاحية بالأشهر'],
+    ['active', 'نشط'], ['updated', 'آخر تحديث']
+  ] },
+  protection: { name: 'استيفاء الحماية', pk: 'id', cols: [
+    ['id', 'المعرف'], ['nationalId', 'رقم الهوية'], ['reqId', 'المتطلب'], ['status', 'الحالة'], ['fileId', 'المرفق'], ['note', 'ملاحظة'],
+    ['submittedAt', 'تاريخ الرفع'], ['verifiedBy', 'تحقق منه'], ['verifiedAt', 'تاريخ التحقق'], ['expiresAt', 'تاريخ الانتهاء']
+  ] },
+  payees: { name: 'بيانات الصرف', pk: 'nationalId', cols: [
+    ['nationalId', 'رقم الهوية'], ['code', 'كود المتطوع'], ['name', 'الاسم في البنك'], ['bankName', 'البنك'], ['iban', 'الآيبان'],
+    ['extra', 'أعمدة أخرى من ورقة Data (لا تعدل)'], ['source', 'المصدر'], ['updated', 'آخر تحديث']
+  ] },
+  adjustments: { name: 'الإضافات', pk: 'id', cols: [
+    ['id', 'المعرف'], ['projectId', 'المشروع'], ['scope', 'النطاق'], ['regId', 'رقم التسجيل'], ['type', 'النوع'], ['value', 'القيمة'],
+    ['reason', 'المبرر'], ['cycleId', 'الدورة'], ['status', 'الحالة'], ['requestedBy', 'طلبها'], ['requestedAt', 'تاريخ الطلب'],
+    ['decidedBy', 'قرار'], ['decidedAt', 'تاريخ القرار'], ['notify', 'إعلام المتطوع'], ['notifiedAt', 'تاريخ الإعلام']
+  ] },
+  cycles: { name: 'دورات المسير', pk: 'id', cols: [
+    ['id', 'الدورة'], ['start', 'من'], ['end', 'إلى'], ['status', 'الحالة'], ['stage', 'المرحلة'], ['created', 'الإنشاء'],
+    ['payoutDate', 'موعد الصرف'], ['log', 'سجل الاعتمادات (لا تعدل)'], ['updated', 'آخر تحديث']
+  ] },
+  lines: { name: 'بنود المسير', pk: 'id', cols: [
+    ['id', 'المعرف'], ['cycleId', 'الدورة'], ['projectId', 'المشروع'], ['regId', 'رقم التسجيل'], ['nationalId', 'رقم الهوية'], ['code', 'الكود'],
+    ['name', 'الاسم'], ['roleTitle', 'الدور'], ['gherasProgram', 'البرنامج'], ['plannedHours', 'الساعات المخططة'], ['hours', 'الساعات المثبتة'],
+    ['credited', 'الساعات المحتسبة'], ['transport', 'النقل'], ['meal', 'الإعاشة'], ['extras', 'الإضافات'], ['total', 'الإجمالي'],
+    ['detail', 'التفاصيل (لا تعدل)'], ['frozenAt', 'تاريخ التجميد']
+  ] },
+  approvals: { name: 'اعتمادات المسير', pk: 'id', cols: [
+    ['id', 'المعرف'], ['cycleId', 'الدورة'], ['stage', 'المرحلة'], ['projectId', 'المشروع'], ['by', 'المعتمد'], ['at', 'التاريخ'], ['note', 'ملاحظة']
+  ] },
+  outbox: { name: 'الرسائل', pk: 'id', cols: [
+    ['id', 'المعرف'], ['at', 'الوقت'], ['channel', 'القناة'], ['to', 'إلى'], ['template', 'النموذج'], ['text', 'النص'], ['status', 'الحالة'], ['ref', 'المرجع']
+  ] },
+  audit: { name: 'السجل', pk: 'id', cols: [
+    ['id', 'المعرف'], ['at', 'الوقت'], ['who', 'من'], ['action', 'العملية'], ['ref', 'المرجع'], ['detail', 'التفاصيل']
+  ] },
+
+  // ——— لاحقا (مخطط فقط، بلا واجهة الآن) ———
+  // بوابة الفرق التطوعية
+  teams: { name: 'الفرق التطوعية', pk: 'id', cols: [
+    ['id', 'المعرف'], ['name', 'الاسم'], ['leaderId', 'رقم هوية القائد'], ['city', 'المدينة'], ['status', 'الحالة'], ['created', 'الإنشاء'], ['meta', 'بيانات (لا تعدل)']
+  ] },
+  // جدارات العاملين مع الطفولة
+  competencies: { name: 'الجدارات', pk: 'id', cols: [
+    ['id', 'المعرف'], ['nationalId', 'رقم الهوية'], ['competency', 'الجدارة'], ['level', 'المستوى'], ['fileId', 'الشاهد'],
+    ['verifiedBy', 'تحقق منه'], ['verifiedAt', 'تاريخ التحقق'], ['expiresAt', 'الانتهاء']
+  ] },
+  // سياسة المكافآت: سقف للمبادرات الكبرى وسقف للصغرى
+  policies: { name: 'سياسة المكافآت', pk: 'id', cols: [
+    ['id', 'المعرف'], ['size', 'حجم المبادرة'], ['capAmount', 'سقف المبلغ'], ['capHours', 'سقف الساعات'], ['rules', 'قواعد (لا تعدل)'],
+    ['activeFrom', 'يسري من'], ['activeTo', 'إلى'], ['updated', 'آخر تحديث']
   ] }
 };
+// الأوراق التي تنشأ عند التركيب (الجداول المستقبلية تنشأ عند أول استخدام)
+const FUTURE_TABLES = ['teams', 'competencies', 'policies'];
+
+const FOLDERS = {
+  templates: 'القوالب',
+  signatures: 'التواقيع والختم',
+  drafts: 'الميثاق بتوقيع المتطوع',
+  employer: 'وثائق صاحب العمل',
+  attachments: 'مرفقات المتطوعين',
+  approved: 'الوثائق المعتمدة',
+  protection: 'مستندات الحماية',
+  tmp: 'مؤقت'
+};
+
+function blankRow(t) { const o = {}; TABLES[t].cols.forEach(function (c) { o[c[0]] = ''; }); return o; }
+
+// ———— core/03-settings.js ————
+/* الإعدادات القابلة للتعديل من لوحة الإدارة + الإعدادات الثابتة */
+const CONFIG = {
+  ADMIN_CODE: 'gheras-2026',          // رمز دخول اللوحة عند أول تركيب (يتغير من الإعدادات)
+  ALERT_EMAIL: 'prog@gheras.sa',
+  ROOT_FOLDER: 'تطوع غراس',
+  ORG_NAME: 'جمعية غراس لتنمية الطفل',
+  SENDER_NAME: 'تطوع غراس',
+  MAX_FILE_MB: 10,
+  WA_URL: 'https://api.kapso.ai/meta/whatsapp/v24.0/{phone_number_id}/messages',
+  WA_KEY_HEADER: 'X-API-Key',
+  WA_TEMPLATE: 'employer_signature',
+  WA_LANG: 'ar',
+  LOOKUP_LIMIT: 120
+};
+
+// القيم الافتراضية لإعدادات المرحلة الثانية (تُحفظ في KV باسم SETTINGS، وتعدل من «الإعدادات»)
+const DEFAULT_SETTINGS = {
+  monthlyCap: 224,            // سقف الساعات الشهري في غراس كلها
+  capPeriod: 'cycle',         // cycle: من ٢١ إلى ٢٠ | month: الشهر الميلادي
+  cycleStartDay: 21,          // بداية دورة المسير
+  payrollOpenHour: 9,         // ساعة تنبيه يوم ٢١
+  lateAlertDay: 23,           // يوم تنبيه المتأخر
+  payoutDay: 27,              // موعد الصرف (يوم من الشهر)، والتنبيه قبله بيوم
+  checkInBefore: 20,          // التحضير يفتح قبل الموعد بـ (دقيقة)
+  checkInAfter: 10,           // ويغلق بعده بـ (دقيقة)
+  checkoutGrace: 10,          // مهلة تسجيل الخروج بعد نهاية الدوام (دقيقة)
+  midWindow: 15,              // مهلة تأكيد منتصف الدوام (دقيقة)
+  geoTolerance: 50,           // سماحية دقة الموقع (متر)
+  weeklyDay: 4,               // يوم التقرير الأسبوعي (٠ الأحد … ٤ الخميس)
+  weeklyHour: 20,
+  minorAge: 18,
+  gherasPrograms: ['بيان', 'غرس', 'فنار', 'لبنات', 'نادي غراس', 'مراجل', 'رواء'],
+  waApproved: [],             // مفاتيح نماذج الواتساب التي اعتمدتها Meta (غيرها يرسل بالبريد)
+  testRealSend: false         // في بيئة الاختبار: إرسال فعلي؟ (الافتراضي: محاكاة في سجل الرسائل)
+};
+
+function* settings() {
+  const s = J(yield KV.get('SETTINGS'), {});
+  const o = clone(DEFAULT_SETTINGS);
+  Object.keys(s).forEach(function (k) { if (k in o) o[k] = s[k]; });
+  return o;
+}
+function cleanSettings(x, cur) {
+  const o = clone(cur);
+  const ints = { monthlyCap: [1, 744], cycleStartDay: [1, 28], payrollOpenHour: [0, 23], lateAlertDay: [1, 28], payoutDay: [1, 28],
+    checkInBefore: [0, 120], checkInAfter: [0, 120], checkoutGrace: [0, 120], midWindow: [5, 120], geoTolerance: [0, 500],
+    weeklyDay: [0, 6], weeklyHour: [0, 23], minorAge: [10, 21] };
+  Object.keys(ints).forEach(function (k) {
+    if (x[k] == null || x[k] === '') return;
+    const n = Math.round(num(x[k], NaN));
+    if (!(n >= ints[k][0] && n <= ints[k][1])) fail('قيمة غير صحيحة: ' + k);
+    o[k] = n;
+  });
+  if (x.capPeriod) o.capPeriod = x.capPeriod === 'month' ? 'month' : 'cycle';
+  if (Array.isArray(x.gherasPrograms)) o.gherasPrograms = x.gherasPrograms.map(function (s) { return str(s, 60); }).filter(Boolean).slice(0, 40);
+  if (Array.isArray(x.waApproved)) o.waApproved = x.waApproved.map(function (s) { return str(s, 60); }).filter(function (k) { return MSG[k]; });
+  if (x.testRealSend != null) o.testRealSend = !!x.testRealSend;
+  return o;
+}
+
+function* alertEmail() { return (yield KV.get('ALERT_EMAIL')) || CONFIG.ALERT_EMAIL; }
+function* siteBase() {
+  const u = (yield KV.get('SITE_URL')) || '';
+  return u ? u.replace(/[?#].*$/, '').replace(/[^\/]*$/, '') : '';
+}
+function* rememberSite(u) {
+  u = String(u || '');
+  if (/^https:\/\/[^\s"'<>]+$/.test(u) && !(yield KV.get('SITE_URL'))) yield KV.set('SITE_URL', u);
+}
+function* audit(who, action, ref, detail) {
+  try {
+    yield DB.insert('audit', { id: yield* newId('a'), at: now(), who: str(who, 120), action: action, ref: str(ref, 120), detail: str(typeof detail === 'string' ? detail : JSON.stringify(detail || ''), 2000) });
+  } catch (e) { yield Sys.log('audit: ' + e); }
+}
+
+// ———— core/04-messages.js ————
+/* الرسائل: واتساب عبر Kapso، والبريد بديلا إلى أن تعتمد Meta النماذج.
+ * نصوص النماذج هنا، ومنها يُولَّد ملف docs/WHATSAPP_TEMPLATES.md (node server/build.mjs --templates).
+ * في بيئة الاختبار لا يرسل شيء فعليا (إلا إذا فُعّل testRealSend): تُحفظ الرسالة في ورقة «الرسائل» بحالة محاكاة. */
+
+const MSG = {
+  employer_signature: { cat: 'UTILITY', vars: ['اسم المتطوع', 'البرنامج', 'رابط التوقيع'],
+    text: 'السلام عليكم، طلب منك {{1}} التوقيع على ميثاق التطوع في {{2}} لدى جمعية غراس لتنمية الطفل. للاطلاع والتوقيع: {{3}}',
+    subject: 'طلب توقيع ميثاق التطوع', title: 'توقيع صاحب العمل' },
+  guardian_signature: { cat: 'UTILITY', vars: ['اسم المتطوع', 'المشروع', 'رابط التوقيع'],
+    text: 'السلام عليكم، سجّل ابنكم/ابنتكم {{1}} متطوعا في {{2}} لدى جمعية غراس لتنمية الطفل، ويحتاج ميثاق التطوع موافقة ولي الأمر وتوقيعه. للاطلاع والتوقيع: {{3}}',
+    subject: 'موافقة ولي الأمر على ميثاق التطوع', title: 'توقيع ولي الأمر' },
+  login_code: { cat: 'AUTHENTICATION', vars: ['رمز التحقق'],
+    text: 'رمز التحقق للدخول إلى منصة تطوع غراس: {{1}}. لا تشاركه مع أحد.',
+    subject: 'رمز الدخول — تطوع غراس', title: 'رمز الدخول', otp: true },
+  volunteer_update: { cat: 'UTILITY', vars: ['الاسم', 'المشروع', 'الحالة', 'الرابط'],
+    text: 'أهلا {{1}}، تحديث على تطوعك في {{2}}: {{3}}. للتفاصيل: {{4}}',
+    subject: 'تحديث على تطوعك', title: 'تحديث على تطوعك' },
+  staff_alert: { cat: 'UTILITY', vars: ['الاسم', 'المطلوب', 'المشروع', 'الرابط'],
+    text: 'أهلا {{1}}، لديك في منصة تطوع غراس: {{2}} — {{3}}. للاطلاع: {{4}}',
+    subject: 'مطلوب منك في تطوع غراس', title: 'مطلوب منك' },
+  payroll_approval: { cat: 'UTILITY', vars: ['الاسم', 'الدورة', 'الملخص', 'رابط الاعتماد'],
+    text: 'أهلا {{1}}، مسير مكافآت المتطوعين لدورة {{2}} جاهز لاعتمادك ({{3}}). للاعتماد بضغطة: {{4}}',
+    subject: 'مسير المكافآت بانتظار اعتمادك', title: 'اعتماد المسير' },
+  payroll_late: { cat: 'UTILITY', vars: ['الاسم', 'الدورة', 'المتأخرون', 'الرابط'],
+    text: 'أهلا {{1}}، لم يكتمل اعتماد مسير دورة {{2}}. المتأخر: {{3}}. للمتابعة: {{4}}',
+    subject: 'تأخر اعتماد المسير', title: 'تأخر اعتماد المسير' },
+  checkout_reminder: { cat: 'UTILITY', vars: ['الاسم', 'المشروع', 'المهلة بالدقائق', 'الرابط'],
+    text: 'أهلا {{1}}، انتهى دوامك في {{2}}. سجّل خروجك خلال {{3}} دقائق من هنا: {{4}}',
+    subject: 'سجّل خروجك', title: 'سجّل خروجك' },
+  mid_check: { cat: 'UTILITY', vars: ['الاسم', 'المشروع', 'المهلة بالدقائق', 'الرابط'],
+    text: 'أهلا {{1}}، أكّد وجودك في {{2}} خلال {{3}} دقيقة من هنا: {{4}}',
+    subject: 'أكّد وجودك', title: 'تأكيد منتصف الدوام' },
+  weekly_report: { cat: 'UTILITY', vars: ['الاسم', 'أيام الحضور', 'أيام الغياب', 'الساعات المعتمدة', 'الرابط'],
+    text: 'أهلا {{1}}، تقريرك الأسبوعي في غراس: حضرت {{2}}، وغبت {{3}}، وساعاتك المعتمدة {{4}}. التفاصيل: {{5}}',
+    subject: 'تقريرك الأسبوعي — تطوع غراس', title: 'تقريرك الأسبوعي' },
+  adjustment_approved: { cat: 'UTILITY', vars: ['الاسم', 'الإضافة', 'المتطوع', 'المشروع', 'رابط إعلام المتطوع', 'رابط سأعلمه بنفسي'],
+    text: 'أهلا {{1}}، اعتمدت الإدارة إضافة {{2}} لـ {{3}} في {{4}}. لإعلام المتطوع: {{5}} — أو سأعلمه بنفسي: {{6}}',
+    subject: 'اعتُمدت الإضافة', title: 'اعتُمدت الإضافة' },
+  adjustment_notice: { cat: 'UTILITY', vars: ['الاسم', 'الإضافة', 'المشروع', 'المبرر'],
+    text: 'أهلا {{1}}، أُضيف لك {{2}} في {{3}}، والسبب: {{4}}. شكرا لعطائك.',
+    subject: 'إضافة على مكافأتك', title: 'إضافة على مكافأتك' },
+  payout_hours: { cat: 'UTILITY', vars: ['الاسم', 'الدورة', 'الساعات', 'موعد الصرف'],
+    text: 'أهلا {{1}}، ساعاتك المعتمدة في دورة {{2}}: {{3}} ساعة، وموعد الصرف {{4}}. شكرا لأثرك.',
+    subject: 'ساعاتك المعتمدة — تطوع غراس', title: 'ساعاتك المعتمدة' },
+  task_assigned: { cat: 'UTILITY', vars: ['الاسم', 'المشروع', 'المهمة', 'الموعد', 'الرابط'],
+    text: 'أهلا {{1}}، أضيفت لك مهمة في {{2}}: {{3}}، الموعد {{4}}. للتفاصيل والتحضير: {{5}}',
+    subject: 'مهمة جديدة', title: 'مهمة جديدة' }
+};
+
+function fillMsg(key, params) {
+  return MSG[key].text.replace(/\{\{(\d+)\}\}/g, function (_, i) { const v = params[+i - 1]; return v == null ? '' : String(v); });
+}
+
+// ——— الواتساب ———
+function* waConfig() {
+  return { phoneNumberId: (yield KV.get('WA_PHONE_ID')) || '', apiKey: (yield KV.get('WA_KEY')) || '',
+    template: (yield KV.get('WA_TEMPLATE')) || CONFIG.WA_TEMPLATE, lang: (yield KV.get('WA_LANG')) || CONFIG.WA_LANG, url: (yield KV.get('WA_URL')) || '' };
+}
+function* sendWhatsapp(phone, params, templateName, otp) {
+  const w = yield* waConfig();
+  if (!w.phoneNumberId || !w.apiKey) throw new Error('الواتساب غير مفعّل: أضف معرف الرقم والمفتاح من الإعدادات');
+  const to = '966' + digits(phone).replace(/^0/, '');
+  const url = (w.url || CONFIG.WA_URL).replace('{phone_number_id}', encodeURIComponent(w.phoneNumberId));
+  const headers = {}; headers[CONFIG.WA_KEY_HEADER] = w.apiKey;
+  const comps = [{ type: 'body', parameters: params.map(function (t) { return { type: 'text', text: String(t == null ? '' : t).slice(0, 500) }; }) }];
+  if (otp) comps.push({ type: 'button', sub_type: 'url', index: '0', parameters: [{ type: 'text', text: String(params[0]) }] });
+  const res = yield Net.fetch(url, { method: 'post', contentType: 'application/json', headers: headers,
+    payload: JSON.stringify({ messaging_product: 'whatsapp', to: to, type: 'template',
+      template: { name: templateName || w.template, language: { code: w.lang }, components: comps } }) });
+  if (res.status >= 300) throw new Error('رد Kapso ' + res.status + ': ' + String(res.text).slice(0, 400));
+}
+
+// ——— البريد بهوية غراس ———
+function* mail(to, subject, title, html, button, attachments) {
+  if (!to) return false;
+  const base = yield* siteBase();
+  const logo = base ? '<img src="' + h(base) + 'assets/logo.png" alt="غراس" width="110" style="display:block;margin:0 0 18px">' : '<div style="color:#27B5C1;margin-bottom:12px">' + CONFIG.ORG_NAME + '</div>';
+  const btn = button && button.url ? '<p style="margin:22px 0"><a href="' + h(button.url) + '" style="display:inline-block;background:#1C437D;color:#ffffff;text-decoration:none;padding:12px 26px;border-radius:999px;font-size:16px">' + h(button.text) + '</a></p>' : '';
+  const htmlBody = '<div dir="rtl" style="background:#EEF1F6;padding:24px 12px;font-family:Tahoma,Arial,sans-serif">' +
+    '<div style="max-width:560px;margin:0 auto;background:#ffffff;border-radius:18px;overflow:hidden">' +
+    '<div style="height:6px;background:#27B5C1;background:linear-gradient(90deg,#27B5C1,#6CBD53)"></div>' +
+    '<div style="padding:28px 28px 10px;color:#14213A;font-size:15px;line-height:1.9;text-align:right">' + logo +
+    '<h1 style="font-size:22px;font-weight:normal;color:#1C437D;margin:0 0 14px">' + h(title) + '</h1>' + html + btn + '</div>' +
+    '<div style="padding:16px 28px;background:#F4F6FA;color:#6F6F6E;font-size:12px;text-align:right">' + CONFIG.ORG_NAME +
+    ' — الرياض، السويدي الغربي — 0555432555 — www.Gheras.sa</div></div></div>';
+  const m = { to: to, subject: subject, html: htmlBody, name: CONFIG.SENDER_NAME, attachments: attachments || [] };
+  if (isTest() && !(yield* settings()).testRealSend) {
+    yield* outbox('email', to, '', subject + ' — ' + html.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').slice(0, 900) + (button && button.url ? ' [' + button.url + ']' : ''), 'محاكاة');
+    return true;
+  }
+  try { yield Mail.send(m); yield* outbox('email', to, '', subject, 'أُرسل'); return true; }
+  catch (e) { yield Sys.log('تعذر الإرسال إلى ' + to + ': ' + e); yield* outbox('email', to, '', subject, 'تعذر: ' + String(e.message || e).slice(0, 200)); return false; }
+}
+function* mailAdmin(subject, title, html) {
+  const base = yield* siteBase();
+  return yield* mail(yield* alertEmail(), subject, title, html, base ? { text: 'فتح لوحة الإدارة', url: base + 'admin.html' } : null);
+}
+function* notifyAdminError(subject, err) {
+  yield* mail(yield* alertEmail(), 'تنبيه: ' + subject, 'تنبيه', '<pre style="white-space:pre-wrap;direction:ltr;text-align:left">' + h(String(err && err.stack ? err.stack : err)) + '</pre>');
+}
+function* outbox(channel, to, template, text, status, ref) {
+  try {
+    yield DB.insert('outbox', { id: yield* newId('m'), at: now(), channel: channel, to: str(to, 120), template: template || '', text: str(text, 1500), status: status, ref: str(ref, 80) });
+  } catch (e) { yield Sys.log('outbox: ' + e); }
+}
+
+/* إرسال تنبيه لشخص: { name, phone, email }
+ * القناة: واتساب إذا كان النموذج معتمدا من Meta (أو كان نموذج صاحب العمل/ولي الأمر)، وإلا البريد.
+ * يرجع { ok, channel } */
+function* notify(person, key, params, opts) {
+  opts = opts || {};
+  const def = MSG[key]; if (!def) throw new Error('نموذج غير معروف: ' + key);
+  const s = yield* settings(), w = yield* waConfig();
+  const text = fillMsg(key, params);
+  const link = opts.link || '';
+  const waReady = !!(w.apiKey && w.phoneNumberId) && okPhone(person.phone || '') &&
+    (s.waApproved.indexOf(key) >= 0 || key === 'employer_signature' || opts.forceWa);
+  const simulate = isTest() && !s.testRealSend;
+  if (waReady || (simulate && okPhone(person.phone || '') && !opts.emailOnly)) {
+    if (simulate) { yield* outbox('whatsapp', person.phone, key, text, 'محاكاة', opts.ref); return { ok: true, channel: 'whatsapp' }; }
+    try {
+      const name = key === 'employer_signature' ? w.template : key;
+      yield* sendWhatsapp(person.phone, params, name, def.otp);
+      yield* outbox('whatsapp', person.phone, key, text, 'أُرسل', opts.ref);
+      return { ok: true, channel: 'whatsapp' };
+    } catch (e) {
+      yield* outbox('whatsapp', person.phone, key, text, 'تعذر: ' + String(e.message || e).slice(0, 200), opts.ref);
+      if (opts.noFallback) throw e;
+    }
+  }
+  if (person.email && !opts.waOnly) {
+    const body = '<p>' + h(text).replace(/https?:\/\/\S+/g, function (u) { return u === h(link) ? '' : '<a href="' + u + '" style="color:#1C437D">' + u + '</a>'; }) + '</p>';
+    const ok = yield* mail(person.email, def.subject, def.title, body, link ? { text: opts.linkText || 'فتح', url: link } : null);
+    return { ok: ok, channel: 'email' };
+  }
+  return { ok: false, channel: '' };
+}
+
+// ———— core/10-phase1.js ————
+/* المرحلة الأولى منقولة إلى النواة بنفس واجهتها (نفس العمليات ونفس الردود). */
 
 const GENERAL_QUESTIONS = [
   { id: 'q_interests', label: 'مجالات الاهتمام', type: 'multi', required: true, options: ['تعليمي', 'تربوي', 'إعلامي وتصميم', 'تقني', 'تنظيم فعاليات', 'إداري', 'ميداني'] },
@@ -107,479 +612,509 @@ const GENERAL_QUESTIONS = [
   { id: 'q_add', label: 'ماذا تستطيع أن تضيف للجمعية؟', type: 'long', required: false, options: [] }
 ];
 
-// ===================== التركيب (شغّلها مرة واحدة) =====================
-function setup() {
-  const P = props();
-  if (!P.getProperty('SALT')) P.setProperty('SALT', Utilities.getUuid());
-  if (!P.getProperty('ADMIN_HASH')) P.setProperty('ADMIN_HASH', hash(CONFIG.ADMIN_CODE));
-  if (!P.getProperty('ALERT_EMAIL')) P.setProperty('ALERT_EMAIL', CONFIG.ALERT_EMAIL);
-  Object.keys(SHEETS).forEach(function (k) { table(k); });
-  Object.keys(FOLDERS).forEach(function (k) { folder(k); });
-  const progs = table('programs');
-  if (!progs.find('id', 'general')) {
-    progs.add({ id: 'general', order: '0', state: 'مفتوح', kind: 'general', name: 'التطوع العام',
+// ===================== التركيب =====================
+function* setupData() {
+  if (!(yield KV.get('SALT'))) yield KV.set('SALT', yield Sys.uuid());
+  if (!(yield KV.get('ADMIN_HASH'))) yield KV.set('ADMIN_HASH', yield* hash(CONFIG.ADMIN_CODE));
+  if (!(yield KV.get('ALERT_EMAIL'))) yield KV.set('ALERT_EMAIL', CONFIG.ALERT_EMAIL);
+  for (const k in TABLES) if (FUTURE_TABLES.indexOf(k) < 0) yield DB.count(k);
+  if (!(yield DB.get('programs', 'general'))) {
+    yield DB.insert('programs', { id: 'general', order: '0', state: 'مفتوح', kind: 'general', name: 'التطوع العام',
       desc: 'انضم إلى فريق متطوعي غراس، ونرشحك للفرص المناسبة لاهتماماتك ووقتك.', location: 'الرياض', gender: 'الكل',
       employerSig: YES, extras: '[]', questions: JSON.stringify(GENERAL_QUESTIONS), updated: now() });
   }
-  let tpl = '';
-  try { tpl = defaultTemplate(); } catch (e) { Logger.log('تعذر إنشاء القالب الافتراضي: ' + e); }
-  const sheet = SpreadsheetApp.getActive().getSheetByName('Sheet1') || SpreadsheetApp.getActive().getSheetByName('ورقة1');
-  if (sheet && SpreadsheetApp.getActive().getSheets().length > 1 && sheet.getLastRow() === 0) SpreadsheetApp.getActive().deleteSheet(sheet);
-  Logger.log('تم التركيب. المجلد الرئيسي: ' + rootFolder().getUrl());
-  if (tpl) Logger.log('القالب الافتراضي: ' + DriveApp.getFileById(tpl).getUrl());
-  migrate();
-  Logger.log('رمز دخول اللوحة المبدئي: ' + CONFIG.ADMIN_CODE + ' (غيّره من الإعدادات بعد الدخول)');
+  yield* migrate();
 }
 
-// ترحيل البيانات القائمة إلى الإصدار الجديد (يعمل مرة واحدة تلقائيا عند أول طلب بعد تحديث السكربت)
-const MIGRATION = 'v2-employer-whatsapp';
-function migrate() {
-  const P = props();
-  if (P.getProperty('MIGRATION') === MIGRATION) return;
-  const lock = LockService.getScriptLock(); lock.waitLock(30000);
-  try {
-    if (P.getProperty('MIGRATION') === MIGRATION) return;
-    // ١) الحالة الجديدة لتوقيع صاحب العمل
-    const regs = table('regs'), changed = regs.all().filter(function (r) { return r.status === OLD_EMPLOYER; });
-    changed.forEach(function (r) { r.status = STATUS.EMPLOYER; });
-    if (changed.length) regs.bulk(changed, []);
-    // ٢) أسئلة التطوع العام: الفترة ونوع التطوع اختيار متعدد، والساعات في اليوم
-    const progs = table('programs'), g = progs.find('id', 'general');
+// ترحيلات البيانات: كل ترحيل يعمل مرة واحدة، وتسبقه نسخة احتياطية، ويتحقق من الأعداد بعده
+const MIGRATIONS = [
+  ['v2-employer-whatsapp', function* () {
+    const regs = (yield DB.all('regs')).filter(function (r) { return r.status === OLD_EMPLOYER; });
+    regs.forEach(function (r) { r.status = STATUS.EMPLOYER; });
+    if (regs.length) yield DB.save('regs', regs);
+    const g = yield DB.get('programs', 'general');
     if (g) {
       const qs = J(g.questions, []), byId = {};
       GENERAL_QUESTIONS.forEach(function (q) { byId[q.id] = q; });
       ['q_period', 'q_hours', 'q_mode'].forEach(function (id) {
         const i = qs.map(function (q) { return q.id; }).indexOf(id);
-        if (i >= 0) qs[i] = JSON.parse(JSON.stringify(byId[id]));
+        if (i >= 0) qs[i] = clone(byId[id]);
       });
       g.questions = JSON.stringify(qs); g.updated = now();
-      progs.put(g);
+      yield DB.update('programs', g);
     }
-    P.setProperty('MIGRATION', MIGRATION);
-    clearConfigCache();
-  } finally { lock.releaseLock(); }
-}
-
-// ===================== الاستقبال =====================
-function doGet() {
-  return ContentService.createTextOutput(JSON.stringify({ ok: true, name: 'تطوع غراس' })).setMimeType(ContentService.MimeType.JSON);
-}
-function doPost(e) {
-  let out;
+  }],
+  ['v3-phase2', function* () {
+    // أعمدة المرحلة الثانية تضاف تلقائيا في آخر الأوراق. هنا القيم الابتدائية فقط.
+    const progs = yield DB.all('programs');
+    const dirty = progs.filter(function (p) { return !p.created; });
+    dirty.forEach(function (p) { p.created = p.updated || now(); });
+    if (dirty.length) yield DB.save('programs', dirty);
+    if (!(yield DB.all('protReqs')).length) yield* seedProtReqs();
+    yield* seedApprovers();
+  }]
+];
+const COUNTED = ['regs', 'programs', 'volunteers', 'supervisors'];
+function* migrate() {
+  const done = String((yield KV.get('MIGRATION')) || '');
+  const last = MIGRATIONS[MIGRATIONS.length - 1][0];
+  if (done === last) return;
+  yield Lock.on();
   try {
-    const p = JSON.parse(e.postData.contents);
-    const fn = ROUTES[p.action];
-    if (!fn) fail('عملية غير معروفة');
-    migrate();
-    if (UPLOADER_ACTIONS.indexOf(p.action) >= 0) p.role = checkRole(p.admin);
-    else if (ADMIN_ACTIONS.indexOf(p.action) >= 0) checkAdmin(p.admin);
-    out = Object.assign({ ok: true }, fn(p) || {});
-  } catch (err) {
-    if (!(err && err.user)) console.error(err && err.stack ? err.stack : err);
-    out = { ok: false, error: err && err.user ? err.message : 'حدث خطأ في الخادم، حاول مرة أخرى' };
-  }
-  return ContentService.createTextOutput(JSON.stringify(out)).setMimeType(ContentService.MimeType.JSON);
+    const cur = String((yield KV.get('MIGRATION')) || '');
+    let start = 0;
+    MIGRATIONS.forEach(function (m, i) { if (m[0] === cur) start = i + 1; });
+    if (start >= MIGRATIONS.length) return;
+    const before = {};
+    for (let i = 0; i < COUNTED.length; i++) before[COUNTED[i]] = yield DB.count(COUNTED[i]);
+    const anyData = before.regs + before.volunteers > 0;
+    if (anyData) yield Sys.backup('قبل الترحيل ' + MIGRATIONS[MIGRATIONS.length - 1][0]);
+    for (let i = start; i < MIGRATIONS.length; i++) {
+      yield* MIGRATIONS[i][1]();
+      yield KV.set('MIGRATION', MIGRATIONS[i][0]);
+    }
+    const after = {};
+    for (let i = 0; i < COUNTED.length; i++) after[COUNTED[i]] = yield DB.count(COUNTED[i]);
+    const bad = COUNTED.filter(function (k) { return after[k] < before[k]; });
+    yield KV.set('MIGRATION_CHECK', JSON.stringify({ at: now(), before: before, after: after, ok: !bad.length }));
+    if (bad.length) yield* notifyAdminError('اختلاف الأعداد بعد الترحيل', JSON.stringify({ before: before, after: after }));
+    yield Cache.del('config');
+  } finally { yield Lock.off(); }
 }
-const ROUTES = {
-  config: apiConfig, lookupStart: apiLookupStart, lookupVerify: apiLookupVerify, submit: apiSubmit, status: apiStatus, doc: apiDoc,
-  resubmit: apiResubmit, resendLinks: apiResendLinks,
-  employerView: apiEmployerView, employerSign: apiEmployerSign, resendEmployer: apiResendEmployer,
-  adminLogin: function (p) { return { role: p.role }; }, platformLoad: apiPlatformLoad, testWhatsapp: apiTestWhatsapp, adminLoad: apiAdminLoad, regDetail: apiRegDetail, adminFile: apiAdminFile,
-  checkSupervisor: apiCheckSupervisor, approve: apiApprove, requestChanges: apiRequestChanges, reject: apiReject,
-  saveProgram: apiSaveProgram, previewTemplate: apiPreviewTemplate, saveSupervisor: apiSaveSupervisor,
-  removeSupervisor: apiRemoveSupervisor, saveSettings: apiSaveSettings,
-  adminVolunteers: apiAdminVolunteers, importVolunteers: apiImportVolunteers, deleteVolunteer: apiDeleteVolunteer
-};
-// موظف منصة التطوع: رمز مستقل يفتح بيانات المنصة فقط
-const UPLOADER_ACTIONS = ['adminLogin', 'platformLoad'];
-const ADMIN_ACTIONS = ['testWhatsapp', 'adminLoad', 'regDetail', 'adminFile', 'checkSupervisor', 'approve', 'requestChanges',
-  'reject', 'saveProgram', 'previewTemplate', 'saveSupervisor', 'removeSupervisor', 'saveSettings', 'adminVolunteers', 'importVolunteers', 'deleteVolunteer'];
 
 // ===================== واجهة المتطوع =====================
-// قائمة البرامج المفتوحة: تُحفظ في الذاكرة المؤقتة دقيقتين لأن كل زائر يطلبها
-function apiConfig() {
-  const cached = bigCacheGet('config');
+function* apiConfig() {
+  const cached = J(yield Cache.get('config'), null);
   if (cached) return cached;
-  const regs = table('regs').all();
-  const list = allPrograms().filter(function (p) { return p.state === 'مفتوح'; })
-    .sort(function (a, b) { return a.order - b.order; })
-    .map(function (p) { const o = publicProgram(p, regs); delete o.platform; if (!o.charterText) o.charterText = defaultText(); return o; });
+  const regs = yield DB.all('regs');
+  const progs = (yield* allPrograms()).filter(function (p) { return p.state === 'مفتوح' && (p.kind !== 'project' || p.projStatus === PROJECT.APPROVED); })
+    .sort(function (a, b) { return a.order - b.order; });
+  const dt = yield* defaultText();
+  const list = [];
+  for (let i = 0; i < progs.length; i++) {
+    const o = publicProgram(progs[i], regs); delete o.platform;
+    if (o.kind === 'project') continue; // المشاريع تظهر من رابط الدعوة فقط
+    if (!o.charterText) o.charterText = dt;
+    list.push(o);
+  }
   const out = { programs: list };
-  bigCachePut('config', out, 120);
+  yield Cache.put('config', JSON.stringify(out), 120);
   return out;
 }
-function clearConfigCache() { try { CacheService.getScriptCache().remove('config_n'); } catch (e) {} }
-// ذاكرة مؤقتة لقيم أكبر من ١٠٠ ك.ب: تقسم على عدة مفاتيح
-function bigCachePut(key, obj, ttl) {
-  try {
-    const s = JSON.stringify(obj), size = 90000, parts = {};
-    const n = Math.ceil(s.length / size);
-    if (n > 20) return;
-    for (let i = 0; i < n; i++) parts[key + '_' + i] = s.slice(i * size, (i + 1) * size);
-    parts[key + '_n'] = String(n);
-    CacheService.getScriptCache().putAll(parts, ttl);
-  } catch (e) { console.error(e); }
-}
-function bigCacheGet(key) {
-  try {
-    const c = CacheService.getScriptCache(), n = Number(c.get(key + '_n') || 0);
-    if (!n) return null;
-    const keys = []; for (let i = 0; i < n; i++) keys.push(key + '_' + i);
-    const got = c.getAll(keys); let s = '';
-    for (let i = 0; i < n; i++) { if (got[keys[i]] == null) return null; s += got[keys[i]]; }
-    return JSON.parse(s);
-  } catch (e) { return null; }
-}
 
-// التعرف على متطوع مسجل: برقم الهوية فقط، ترجع بياناته مباشرة (قرار الجمعية).
-// حد لعدد مرات البحث كل ١٠ دقائق يمنع سحب البيانات جماعيا.
-function apiLookupStart(p) {
+function* apiLookupStart(p) {
   const id = digits(p.nationalId);
-  if (!/^[12]\d{9}$/.test(id)) return { found: false };
-  const c = CacheService.getScriptCache(), n = Number(c.get('lookup_n') || 0);
+  if (!okId(id)) return { found: false };
+  const n = Number((yield Cache.get('lookup_n')) || 0);
   if (n >= CONFIG.LOOKUP_LIMIT) fail('ضغط على البحث الحين، أكمل بياناتك يدويا');
-  c.put('lookup_n', String(n + 1), 600);
-  const v = table('volunteers').find('nationalId', id);
+  yield Cache.put('lookup_n', String(n + 1), 600);
+  const v = yield DB.get('volunteers', id);
   if (!v) return { found: false };
-  const vt = newToken();
-  c.put('vt_' + vt, id, 21600);
+  const vt = yield* newToken();
+  yield Cache.put('vt_' + vt, id, 21600);
   const person = {};
   PERSON_FIELDS.forEach(function (f) { person[f[0]] = v[f[0]] || ''; });
   person.nationalityName = v.nationalityName || '';
-  return { found: true, person: person, vtoken: vt };
+  const out = { found: true, person: person, vtoken: vt };
+  // كود المتطوع من ورقة Data (بلا بيانات بنكية)
+  const pay = yield DB.get('payees', id);
+  if (v.code || (pay && pay.code)) out.code = v.code || pay.code;
+  return out;
 }
-function apiLookupVerify() { fail('حدّث الصفحة'); }
-function verifiedFor(vtoken, id) { return !!vtoken && CacheService.getScriptCache().get('vt_' + vtoken) === id; }
-function maskEmail(e) { const a = String(e).split('@'); if (a.length < 2) return ''; const d = a[1].split('.'); return a[0].slice(0, 2) + '•••@' + d[0].slice(0, 1) + '•••.' + d.slice(1).join('.'); }
-function maskPhone(p) { p = String(p || ''); return p ? p.slice(0, 3) + '•••' + p.slice(-4) : ''; }
+function* apiLookupVerify() { fail('حدّث الصفحة'); }
+function* verifiedFor(vtoken, id) { return !!vtoken && (yield Cache.get('vt_' + vtoken)) === id; }
 
-function apiSubmit(p) {
-  rememberSite(p.siteUrl);
+function* apiSubmit(p) {
+  yield* rememberSite(p.siteUrl);
   const person = cleanPerson(p.person);
   const sigB64 = String(p.signature || '').split(',').pop();
   if (!sigB64) fail('التوقيع مطلوب');
-  const lock = LockService.getScriptLock(); lock.waitLock(30000);
-  let reg, prog;
+  const s = yield* settings();
+  let reg, prog, role = null;
+  yield Lock.on();
   try {
-    prog = getProgram(p.programId);
+    prog = yield* getProgram(p.programId);
     if (!prog || prog.state !== 'مفتوح') fail('التسجيل في هذا البرنامج مغلق');
-    const regsT = table('regs'), regs = regsT.all();
+    if (prog.kind === 'project') {
+      if (prog.projStatus !== PROJECT.APPROVED) fail('المشروع لم يُعمّد بعد');
+      if (!p.inviteCode || p.inviteCode !== prog.inviteCode) fail('رابط الدعوة غير صحيح');
+    }
+    const regs = yield DB.all('regs');
     const pub = publicProgram(prog, regs);
     if (pub.seatsLeft === 0) fail('اكتملت المقاعد في هذا البرنامج');
     if (prog.gender === 'رجال' && person.gender === 'أنثى') fail('هذا البرنامج للرجال');
     if (prog.gender === 'نساء' && person.gender === 'ذكر') fail('هذا البرنامج للنساء');
     if (regs.some(function (r) { return r.programId === prog.id && r.nationalId === person.nationalId && r.status !== STATUS.REJECTED; }))
       fail('سبق لك التسجيل في هذا البرنامج. افتح رابط المتابعة الذي وصلك بالبريد، أو استعده من الصفحة الرئيسية');
-    const emp = prog.employerSig && person.nationality !== 'سعودي';
+    if (prog.kind === 'project') {
+      role = (yield DB.find('roles', { projectId: prog.id })).filter(function (x) { return x.id === p.roleId; })[0];
+      if (!role) fail('اختر الدور');
+      const taken = regs.filter(function (r) { return r.roleId === role.id && [STATUS.REJECTED, STATUS.ENDED].indexOf(r.status) < 0; }).length;
+      if (num(role.count) && taken >= num(role.count)) fail('اكتمل العدد في هذا الدور، اختر دورا آخر');
+    }
+    const age = ageOn(person.birthDate, today());
+    const minor = prog.kind === 'project' && age != null && age < s.minorAge;
+    const guardianPhone = digits(p.guardianPhone);
+    if (minor) {
+      if (!okPhone(guardianPhone)) fail('اكتب جوال ولي الأمر، فعمرك أقل من ' + toAr(s.minorAge) + ' سنة');
+      if (guardianPhone === person.phone) fail('جوال ولي الأمر لازم يختلف عن جوالك');
+      if (!str(p.guardianName, 120)) fail('اكتب اسم ولي الأمر');
+    }
+    const emp = prog.employerSig && person.nationality !== 'سعودي' && !minor;
     const empPhone = digits(p.employerPhone);
-    if (emp && !/^05\d{8}$/.test(empPhone)) fail('اكتب جوال صاحب العمل، فهذا البرنامج يحتاج توقيعه');
+    if (emp && !okPhone(empPhone)) fail('اكتب جوال صاحب العمل، فهذا البرنامج يحتاج توقيعه');
     if (emp && empPhone === person.phone) fail('جوال صاحب العمل لازم يختلف عن جوالك');
-    const regId = nextRegId();
+    const regId = yield* nextRegId();
     const answers = cleanAnswers(prog, p.answers);
-    reg = {
-      regId: regId, created: now(), updated: now(), status: emp ? STATUS.EMPLOYER : STATUS.PENDING,
+    const vol = yield DB.get('volunteers', person.nationalId);
+    reg = Object.assign(blankRow('regs'), {
+      regId: regId, created: now(), updated: now(),
+      status: minor ? STATUS.GUARDIAN : emp ? STATUS.EMPLOYER : (prog.kind === 'project' ? STATUS.PM : STATUS.PENDING),
       programId: prog.id, programName: prog.name, name: person.name, nationalId: person.nationalId, phone: person.phone,
       email: person.email, nationality: nationalityText(person), employerRequired: emp ? YES : NO,
       answersText: answersText(prog, answers), person: JSON.stringify(person), answers: JSON.stringify(answers),
-      files: '{}', token: newToken(), employerPhone: emp ? empPhone : '', employerToken: emp ? newToken() : ''
-    };
-    regsT.add(reg);
-  } finally { lock.releaseLock(); }
+      files: '{}', token: yield* newToken(), employerPhone: emp ? empPhone : '', employerToken: emp ? yield* newToken() : '',
+      roleId: role ? role.id : '', roleTitle: role ? role.title : '',
+      guardianRequired: minor ? YES : NO, guardianName: minor ? str(p.guardianName, 120) : '', guardianPhone: minor ? guardianPhone : '',
+      guardianToken: minor ? yield* newToken() : '', code: vol && vol.code ? vol.code : ''
+    });
+    yield DB.insert('regs', reg);
+  } finally { yield Lock.off(); }
 
-  // الملفات والتوقيع والميثاق (بعد فك القفل)
-  const sigFile = folder('signatures').createFile(Utilities.newBlob(Utilities.base64Decode(sigB64), 'image/png', 'توقيع المتطوع - ' + reg.regId + '.png'));
-  reg.signatureId = sigFile.getId();
-  reg.files = JSON.stringify(saveQuestionFiles(prog, reg, p.files, {}));
-  table('regs').put(reg);
-  // رابط توقيع صاحب العمل على الواتساب
+  reg.signatureId = yield Files.put('signatures', 'توقيع المتطوع - ' + reg.regId + '.png', 'image/png', sigB64);
+  reg.files = JSON.stringify(yield* saveQuestionFiles(prog, reg, p.files, {}));
+  yield DB.update('regs', reg);
   let waSent = null;
-  if (reg.status === STATUS.EMPLOYER) waSent = sendEmployerLink(reg, prog);
-  clearConfigCache();
-  upsertVolunteer(JSON.parse(reg.person), verifiedFor(p.vtoken, person.nationalId));
-  writeProgramSheet(reg, prog);
-  mailVolunteerReceived(reg, prog);
-  mailAdmin('تسجيل جديد: ' + reg.name + ' — ' + prog.name, 'تسجيل جديد', regSummaryHtml(reg) +
-    (reg.status === STATUS.EMPLOYER ? '<p>بانتظار توقيع صاحب العمل إلكترونيا' + (waSent ? '' : ' (<strong>تعذر إرسال الواتساب</strong>، افتح التسجيل في اللوحة وأرسل الرابط يدويا)') + '.</p>' : '<p>التسجيل بانتظار الاعتماد.</p>'));
+  if (reg.status === STATUS.GUARDIAN) waSent = yield* sendSignerLink(reg, prog, 'guardian');
+  else if (reg.status === STATUS.EMPLOYER) waSent = yield* sendSignerLink(reg, prog, 'employer');
+  yield Cache.del('config');
+  yield* upsertVolunteer(J(reg.person, {}), yield* verifiedFor(p.vtoken, person.nationalId));
+  yield Mirror.program(reg, prog);
+  yield* mailVolunteerReceived(reg, prog);
+  const waits = { };
+  waits[STATUS.EMPLOYER] = '<p>بانتظار توقيع صاحب العمل إلكترونيا' + (waSent ? '' : ' (<strong>تعذر إرسال الواتساب</strong>، افتح التسجيل في اللوحة وأرسل الرابط يدويا)') + '.</p>';
+  waits[STATUS.GUARDIAN] = '<p>بانتظار توقيع ولي الأمر إلكترونيا' + (waSent ? '' : ' (<strong>تعذر إرسال الواتساب</strong>)') + '.</p>';
+  waits[STATUS.PM] = '<p>التسجيل بانتظار موافقة مدير المشروع وتسكينه.</p>';
+  waits[STATUS.PENDING] = '<p>التسجيل بانتظار الاعتماد.</p>';
+  yield* mailAdmin('تسجيل جديد: ' + reg.name + ' — ' + prog.name, 'تسجيل جديد', regSummaryHtml(reg) + (waits[reg.status] || ''));
+  if (reg.status === STATUS.PM) yield* alertProjectManagers(prog, 'تسجيل جديد بانتظار موافقتك: ' + reg.name);
   return { regId: reg.regId, token: reg.token, status: reg.status, waSent: waSent };
 }
 
-function apiStatus(p) {
-  const r = regByToken(p.token), prog = getProgram(r.programId) || { name: r.programName, questions: [] };
-  return {
-    reg: { regId: r.regId, created: r.created, status: r.status, programName: r.programName, programId: r.programId,
-      employerRequired: r.employerRequired === YES, hasEmployer: !!(r.employerId || r.employerSigId), note: r.note, reason: r.reason,
-      employerPhone: maskPhone(r.employerPhone), employerPhoneFull: r.status === STATUS.CHANGES ? r.employerPhone : '', employerSignedAt: r.employerSignedAt,
-      approvedAt: r.approvedAt, person: J(r.person, {}), answers: J(r.answers, {}) },
-    program: (function (o) { if (!o.charterText) o.charterText = defaultText(); return o; })(publicProgram(prog, table('regs').all()))
-  };
+function* apiStatus(p) {
+  const r = yield* regByToken(p.token);
+  const prog = (yield* getProgram(r.programId)) || { name: r.programName, questions: [] };
+  const o = publicProgram(prog, yield DB.all('regs'));
+  if (!o.charterText) o.charterText = yield* defaultText();
+  const reg = { regId: r.regId, created: r.created, status: r.status, programName: r.programName, programId: r.programId,
+    employerRequired: r.employerRequired === YES, hasEmployer: !!(r.employerId || r.employerSigId), note: r.note, reason: r.reason,
+    employerPhone: maskPhone(r.employerPhone), employerPhoneFull: r.status === STATUS.CHANGES ? r.employerPhone : '', employerSignedAt: r.employerSignedAt,
+    approvedAt: r.approvedAt, person: J(r.person, {}), answers: J(r.answers, {}),
+    roleId: r.roleId, roleTitle: r.roleTitle, guardianRequired: r.guardianRequired === YES, guardianName: r.guardianName,
+    guardianPhone: maskPhone(r.guardianPhone), guardianPhoneFull: r.status === STATUS.CHANGES ? r.guardianPhone : '', guardianSignedAt: r.guardianSignedAt };
+  const out = { reg: reg, program: o };
+  if (prog.kind === 'project') Object.assign(out, yield* volunteerProjectView(r, prog));
+  return out;
 }
 
-function apiDoc(p) {
-  const r = regByToken(p.token);
+function* apiDoc(p) {
+  const r = yield* regByToken(p.token);
   if (p.which === 'final') {
-    if (!r.finalId || r.status !== STATUS.APPROVED) fail('الوثيقة غير جاهزة بعد');
-    return fileOut(DriveApp.getFileById(r.finalId), 'ميثاق التطوع - ' + r.regId + '.pdf');
+    if (!r.finalId || r.status !== STATUS.APPROVED && r.status !== STATUS.ENDED) fail('الوثيقة غير جاهزة بعد');
+    return yield* fileOut(r.finalId, 'ميثاق التطوع - ' + r.regId + '.pdf');
   }
-  ensureDraft(r, getProgram(r.programId));
-  return fileOut(DriveApp.getFileById(r.draftId), 'ميثاق التطوع - ' + r.regId + ' - للتوقيع.pdf');
+  yield* ensureDraft(r, yield* getProgram(r.programId));
+  return yield* fileOut(r.draftId, 'ميثاق التطوع - ' + r.regId + ' - للتوقيع.pdf');
 }
 
-// ——— توقيع صاحب العمل (من رابط الواتساب) ———
-function regByEmployerToken(t) {
+// ——— توقيع صاحب العمل أو ولي الأمر (من رابط الواتساب) ———
+const SIGNERS = {
+  employer: { phone: 'employerPhone', token: 'employerToken', sig: 'employerSigId', at: 'employerSignedAt', wa: 'waStatus', status: STATUS.EMPLOYER,
+    msg: 'employer_signature', label: 'صاحب العمل', folder: 'employer' },
+  guardian: { phone: 'guardianPhone', token: 'guardianToken', sig: 'guardianSigId', at: 'guardianSignedAt', wa: 'guardianWaStatus', status: STATUS.GUARDIAN,
+    msg: 'guardian_signature', label: 'ولي الأمر', folder: 'employer' }
+};
+function* regBySignerToken(t) {
   t = String(t || '');
   if (!/^[a-f0-9]{32,}$/.test(t)) fail('الرابط غير صحيح');
-  const r = table('regs').find('employerToken', t);
+  let r = yield DB.one('regs', { employerToken: t }), kind = 'employer';
+  if (!r) { r = yield DB.one('regs', { guardianToken: t }); kind = 'guardian'; }
   if (!r) fail('الرابط غير صحيح أو منتهي');
-  return r;
+  return { r: r, kind: kind };
 }
-function apiEmployerView(p) {
-  const r = regByEmployerToken(p.etoken);
-  if ([STATUS.EMPLOYER, STATUS.PENDING, STATUS.APPROVED, STATUS.CHANGES].indexOf(r.status) < 0) fail('هذا الطلب لم يعد متاحا');
-  const prog = getProgram(r.programId) || { name: r.programName, questions: [] };
+function* apiEmployerView(p) {
+  const x = yield* regBySignerToken(p.etoken), r = x.r, S = SIGNERS[x.kind];
+  if ([STATUS.EMPLOYER, STATUS.GUARDIAN, STATUS.PM, STATUS.ASSIGNED, STATUS.PENDING, STATUS.APPROVED, STATUS.CHANGES].indexOf(r.status) < 0) fail('هذا الطلب لم يعد متاحا');
+  const prog = (yield* getProgram(r.programId)) || { name: r.programName, questions: [] };
   const o = publicProgram(prog, []); delete o.platform; delete o.questions;
-  if (!o.charterText) o.charterText = defaultText();
+  if (!o.charterText) o.charterText = yield* defaultText();
   const per = J(r.person, {});
-  return { signed: !!r.employerSigId, volunteer: r.name, regId: r.regId, program: o,
+  const out = { signed: !!r[S.sig], volunteer: r.name, regId: r.regId, program: o, signer: x.kind, signerLabel: S.label,
     person: { name: per.name, nationalId: per.nationalId, nationality: per.nationality, nationalityName: per.nationalityName, gender: per.gender, birthDate: per.birthDate,
       phone: per.phone, email: per.email, city: per.city, district: per.district, qualification: per.qualification, major: per.major, employer: per.employer, jobTitle: per.jobTitle } };
+  if (prog.kind === 'project' && r.roleId) out.role = publicRole(yield DB.get('roles', r.roleId));
+  if (x.kind === 'guardian') out.guardianName = r.guardianName;
+  return out;
 }
-function apiEmployerSign(p) {
+function* apiEmployerSign(p) {
   const sigB64 = String(p.signature || '').split(',').pop();
   if (!sigB64) fail('التوقيع مطلوب');
-  const lock = LockService.getScriptLock(); lock.waitLock(30000);
-  let r;
+  let r, S, kind;
+  yield Lock.on();
   try {
-    r = regByEmployerToken(p.etoken);
-    if (r.employerSigId) fail('سبق التوقيع على هذا الميثاق');
-    if (r.status !== STATUS.EMPLOYER) fail('هذا الطلب لم يعد بانتظار توقيعك');
-    r.employerSigId = folder('employer').createFile(Utilities.newBlob(Utilities.base64Decode(sigB64), 'image/png', 'توقيع صاحب العمل - ' + r.name + ' - ' + r.regId + '.png')).getId();
-    r.employerSignedAt = now(); r.status = STATUS.PENDING; r.updated = now();
-    if (r.draftId) { trash(r.draftId); r.draftId = ''; }
-    table('regs').put(r);
-  } finally { lock.releaseLock(); }
-  writeProgramSheet(r, getProgram(r.programId));
-  mail(r.email, 'وقّع صاحب العمل على ميثاقك — ' + r.programName, 'وقّع صاحب العمل',
-    '<p>أهلا ' + h(firstName(r.name)) + '،</p><p>وقّع صاحب العمل على ميثاق تطوعك في <strong>' + h(r.programName) + '</strong>، وانتقل طلبك للمشرف للاعتماد.</p>',
-    { text: 'متابعة التسجيل', url: trackLink(r) });
-  mailAdmin('وقّع صاحب العمل: ' + r.name + ' — ' + r.programName, 'وقّع صاحب العمل إلكترونيا', regSummaryHtml(r) + '<p>التسجيل جاهز للاعتماد.</p>');
+    const x = yield* regBySignerToken(p.etoken); r = x.r; kind = x.kind; S = SIGNERS[kind];
+    if (r[S.sig]) fail('سبق التوقيع على هذا الميثاق');
+    if (r.status !== S.status) fail('هذا الطلب لم يعد بانتظار توقيعك');
+    r[S.sig] = yield Files.put(S.folder, 'توقيع ' + S.label + ' - ' + r.name + ' - ' + r.regId + '.png', 'image/png', sigB64);
+    r[S.at] = now(); r.updated = now();
+    r.status = yield* nextStatusAfterSign(r);
+    if (r.draftId) { yield Files.del(r.draftId); r.draftId = ''; }
+    yield DB.update('regs', r);
+  } finally { yield Lock.off(); }
+  const prog = yield* getProgram(r.programId);
+  yield Mirror.program(r, prog);
+  if (r.status === STATUS.EMPLOYER) yield* sendSignerLink(r, prog, 'employer');
+  const nextTxt = r.status === STATUS.PM ? 'وانتقل طلبك لمدير المشروع' : r.status === STATUS.EMPLOYER ? 'وباقي توقيع صاحب العمل' : 'وانتقل طلبك للمشرف للاعتماد';
+  yield* mail(r.email, 'وقّع ' + S.label + ' على ميثاقك — ' + r.programName, 'وقّع ' + S.label,
+    '<p>أهلا ' + h(firstName(r.name)) + '،</p><p>وقّع ' + S.label + ' على ميثاق تطوعك في <strong>' + h(r.programName) + '</strong>، ' + nextTxt + '.</p>',
+    { text: 'متابعة التسجيل', url: yield* trackLink(r) });
+  yield* mailAdmin('وقّع ' + S.label + ': ' + r.name + ' — ' + r.programName, 'وقّع ' + S.label + ' إلكترونيا', regSummaryHtml(r) + '<p>الحالة الآن: ' + h(r.status) + '.</p>');
+  if (r.status === STATUS.PM && prog) yield* alertProjectManagers(prog, 'تسجيل جديد بانتظار موافقتك: ' + r.name);
   return {};
 }
-// المتطوع يعيد إرسال الرابط، أو يغيّر رقم صاحب العمل
-function apiResendEmployer(p) {
-  const r = regByToken(p.token);
-  if (r.status !== STATUS.EMPLOYER) fail('لا يمكن الإرسال في هذه المرحلة');
-  const c = CacheService.getScriptCache(), k = 'wa_' + r.regId;
-  if (c.get(k)) fail('انتظر دقيقة قبل إعادة الإرسال');
+// الحالة بعد اكتمال توقيع طرف: ولي الأمر ← صاحب العمل ← مدير المشروع أو الاعتماد
+function* nextStatusAfterSign(r) {
+  if (r.guardianRequired === YES && !r.guardianSigId) return STATUS.GUARDIAN;
+  if (r.employerRequired === YES && !r.employerSigId && !r.employerId) return STATUS.EMPLOYER;
+  const prog = yield* getProgram(r.programId);
+  return prog && prog.kind === 'project' ? STATUS.PM : STATUS.PENDING;
+}
+function* apiResendEmployer(p) {
+  const r = yield* regByToken(p.token);
+  const kind = r.status === STATUS.GUARDIAN ? 'guardian' : r.status === STATUS.EMPLOYER ? 'employer' : '';
+  if (!kind) fail('لا يمكن الإرسال في هذه المرحلة');
+  const S = SIGNERS[kind], k = 'wa_' + r.regId;
+  if (yield Cache.get(k)) fail('انتظر دقيقة قبل إعادة الإرسال');
   const ph = digits(p.phone);
   if (ph) {
-    if (!/^05\d{8}$/.test(ph)) fail('رقم الجوال غير صحيح');
-    if (ph === r.phone) fail('جوال صاحب العمل لازم يختلف عن جوالك');
-    r.employerPhone = ph; r.employerToken = newToken();
+    if (!okPhone(ph)) fail('رقم الجوال غير صحيح');
+    if (ph === r.phone) fail('جوال ' + S.label + ' لازم يختلف عن جوالك');
+    r[S.phone] = ph; r[S.token] = yield* newToken();
   }
-  if (!r.employerPhone) fail('اكتب جوال صاحب العمل');
-  if (!r.employerToken) r.employerToken = newToken();
+  if (!r[S.phone]) fail('اكتب جوال ' + S.label);
+  if (!r[S.token]) r[S.token] = yield* newToken();
   r.updated = now();
-  table('regs').put(r);
-  c.put(k, '1', 60);
-  const ok = sendEmployerLink(r, getProgram(r.programId) || { name: r.programName });
-  return { waSent: ok, employerPhone: maskPhone(r.employerPhone) };
+  yield DB.update('regs', r);
+  yield Cache.put(k, '1', 60);
+  const ok = yield* sendSignerLink(r, (yield* getProgram(r.programId)) || { name: r.programName }, kind);
+  const out = { waSent: ok };
+  out[kind === 'guardian' ? 'guardianPhone' : 'employerPhone'] = maskPhone(r[S.phone]);
+  return out;
 }
-function employerLink(r) { return (siteBase() || '') + 'index.html#e=' + r.employerToken; }
-function sendEmployerLink(r, prog) {
+function* signerLink(r, kind) { return ((yield* siteBase()) || '') + 'index.html#e=' + r[SIGNERS[kind].token]; }
+function* employerLink(r) { return yield* signerLink(r, 'employer'); }
+function* sendSignerLink(r, prog, kind) {
+  const S = SIGNERS[kind];
   let ok = false;
-  try { sendWhatsapp(r.employerPhone, [r.name, prog.name || r.programName, employerLink(r)]); ok = true; }
-  catch (err) { console.error(err); notifyAdminError('تعذر إرسال واتساب صاحب العمل للتسجيل ' + r.regId, err); }
-  r.waStatus = (ok ? 'أُرسل ' : 'تعذر ') + now();
-  if (r._row) table('regs').put(r);
+  try {
+    const res = yield* notify({ phone: r[S.phone] }, S.msg, [r.name, prog.name || r.programName, yield* signerLink(r, kind)], { noFallback: true, waOnly: true, forceWa: kind === 'guardian', ref: r.regId });
+    ok = !!res.ok;
+    if (!ok) throw new Error('الواتساب غير مفعّل أو النموذج غير معتمد');
+  } catch (err) { yield Sys.log(String(err)); yield* notifyAdminError('تعذر إرسال واتساب ' + S.label + ' للتسجيل ' + r.regId, err); }
+  r[S.wa] = (ok ? 'أُرسل ' : 'تعذر ') + now();
+  if (yield DB.get('regs', r.regId)) yield DB.update('regs', r);
   return ok;
 }
-
-// ——— الواتساب عبر Kapso (واجهة متوافقة مع WhatsApp Cloud API) ———
-function waConfig() {
-  const P = props();
-  return { phoneNumberId: P.getProperty('WA_PHONE_ID') || '', apiKey: P.getProperty('WA_KEY') || '',
-    template: P.getProperty('WA_TEMPLATE') || CONFIG.WA_TEMPLATE, lang: P.getProperty('WA_LANG') || CONFIG.WA_LANG, url: P.getProperty('WA_URL') || '' };
-}
-function sendWhatsapp(phone, params) {
-  const w = waConfig();
-  if (!w.phoneNumberId || !w.apiKey) throw new Error('الواتساب غير مفعّل: أضف معرف الرقم والمفتاح من الإعدادات');
-  const to = '966' + digits(phone).replace(/^0/, '');
-  const url = (w.url || CONFIG.WA_URL).replace('{phone_number_id}', encodeURIComponent(w.phoneNumberId));
-  const headers = {}; headers[CONFIG.WA_KEY_HEADER] = w.apiKey;
-  const res = UrlFetchApp.fetch(url, {
-    method: 'post', contentType: 'application/json', headers: headers, muteHttpExceptions: true,
-    payload: JSON.stringify({ messaging_product: 'whatsapp', to: to, type: 'template',
-      template: { name: w.template, language: { code: w.lang },
-        components: [{ type: 'body', parameters: params.map(function (t) { return { type: 'text', text: String(t || '').slice(0, 500) }; }) }] } })
-  });
-  if (res.getResponseCode() >= 300) throw new Error('رد Kapso ' + res.getResponseCode() + ': ' + res.getContentText().slice(0, 400));
-}
-function apiTestWhatsapp(p) {
+function* apiTestWhatsapp(p) {
   const to = digits(p.to);
-  if (!/^05\d{8}$/.test(to)) fail('رقم الجوال غير صحيح');
-  try { sendWhatsapp(to, ['متطوع تجريبي', 'برنامج تجريبي', (siteBase() || 'https://www.Gheras.sa/')]); }
+  if (!okPhone(to)) fail('رقم الجوال غير صحيح');
+  try { yield* sendWhatsapp(to, ['متطوع تجريبي', 'برنامج تجريبي', ((yield* siteBase()) || 'https://www.Gheras.sa/')]); }
   catch (err) { fail('تعذر الإرسال: ' + err.message); }
   return {};
 }
 
-function apiResubmit(p) {
-  rememberSite(p.siteUrl);
-  const r = regByToken(p.token);
+function* apiResubmit(p) {
+  yield* rememberSite(p.siteUrl);
+  const r = yield* regByToken(p.token);
   if (r.status !== STATUS.CHANGES) fail('لا يمكن التعديل في هذه المرحلة');
-  const prog = getProgram(r.programId);
+  const prog = yield* getProgram(r.programId);
   if (!prog) fail('البرنامج غير موجود');
   const person = cleanPerson(p.person);
   if (person.nationalId !== r.nationalId) fail('لا يمكن تغيير رقم الهوية في التعديل');
-  const emp = prog.employerSig && person.nationality !== 'سعودي';
+  const minor = r.guardianRequired === YES;
+  const emp = prog.employerSig && person.nationality !== 'سعودي' && !minor;
   const empPhone = digits(p.employerPhone) || r.employerPhone;
-  if (emp && !r.employerSigId && !r.employerId && !/^05\d{8}$/.test(empPhone)) fail('اكتب جوال صاحب العمل');
+  if (emp && !r.employerSigId && !r.employerId && !okPhone(empPhone)) fail('اكتب جوال صاحب العمل');
   if (emp && !r.employerSigId && empPhone === person.phone) fail('جوال صاحب العمل لازم يختلف عن جوالك');
   const answers = Object.assign(J(r.answers, {}), cleanAnswers(prog, p.answers));
   r.person = JSON.stringify(person); r.answers = JSON.stringify(answers); r.answersText = answersText(prog, answers);
   r.name = person.name; r.phone = person.phone; r.email = person.email; r.nationality = nationalityText(person);
-  r.files = JSON.stringify(saveQuestionFiles(prog, r, p.files, J(r.files, {})));
+  r.files = JSON.stringify(yield* saveQuestionFiles(prog, r, p.files, J(r.files, {})));
   const sigB64 = String(p.signature || '').split(',').pop();
   if (sigB64) {
-    if (r.signatureId) trash(r.signatureId);
-    r.signatureId = folder('signatures').createFile(Utilities.newBlob(Utilities.base64Decode(sigB64), 'image/png', 'توقيع المتطوع - ' + r.regId + '.png')).getId();
+    if (r.signatureId) yield Files.del(r.signatureId);
+    r.signatureId = yield Files.put('signatures', 'توقيع المتطوع - ' + r.regId + '.png', 'image/png', sigB64);
+  }
+  if (minor && p.guardianPhone) {
+    const gp = digits(p.guardianPhone);
+    if (!okPhone(gp)) fail('جوال ولي الأمر غير صحيح');
+    if (!r.guardianSigId && gp !== r.guardianPhone) { r.guardianPhone = gp; r.guardianToken = yield* newToken(); }
   }
   r.employerRequired = emp ? YES : NO;
   const needSig = emp && !r.employerSigId && !r.employerId;
-  if (needSig && (empPhone !== r.employerPhone || !r.employerToken)) { r.employerPhone = empPhone; r.employerToken = newToken(); }
-  r.status = needSig ? STATUS.EMPLOYER : STATUS.PENDING;
+  if (needSig && (empPhone !== r.employerPhone || !r.employerToken)) { r.employerPhone = empPhone; r.employerToken = yield* newToken(); }
+  r.status = yield* nextStatusAfterSign(r);
   r.note = ''; r.updated = now();
-  if (r.draftId) { trash(r.draftId); r.draftId = ''; }
-  table('regs').put(r);
-  if (r.status === STATUS.EMPLOYER) sendEmployerLink(r, prog);
-  upsertVolunteer(person, true);
-  writeProgramSheet(r, prog);
-  mailAdmin('أعاد الإرسال بعد التعديل: ' + r.name + ' — ' + r.programName, 'أعاد المتطوع الإرسال', regSummaryHtml(r));
+  if (r.draftId) { yield Files.del(r.draftId); r.draftId = ''; }
+  yield DB.update('regs', r);
+  if (r.status === STATUS.GUARDIAN) yield* sendSignerLink(r, prog, 'guardian');
+  else if (r.status === STATUS.EMPLOYER) yield* sendSignerLink(r, prog, 'employer');
+  yield* upsertVolunteer(person, true);
+  yield Mirror.program(r, prog);
+  yield* mailAdmin('أعاد الإرسال بعد التعديل: ' + r.name + ' — ' + r.programName, 'أعاد المتطوع الإرسال', regSummaryHtml(r));
+  if (r.status === STATUS.PM) yield* alertProjectManagers(prog, 'أعاد المتطوع الإرسال بعد التعديل: ' + r.name);
   return { status: r.status };
 }
 
-function apiResendLinks(p) {
-  rememberSite(p.siteUrl);
+function* apiResendLinks(p) {
+  yield* rememberSite(p.siteUrl);
   const id = digits(p.nationalId), ph = digits(p.phone);
-  const list = table('regs').all().filter(function (r) { return r.nationalId === id && r.phone === ph; });
+  const list = (yield DB.find('regs', { nationalId: id })).filter(function (r) { return r.phone === ph; });
   if (list.length) {
-    const rows = list.map(function (r) {
-      return '<tr><td style="padding:8px 0">' + h(r.programName) + '<br><small style="color:#6F6F6E">' + h(r.regId) + ' — ' + h(r.status) + '</small></td><td style="padding:8px 0;text-align:left"><a href="' + h(trackLink(r)) + '" style="color:#1C437D">فتح</a></td></tr>';
-    }).join('');
-    mail(list[0].email, 'روابط متابعة تسجيلاتك — تطوع غراس', 'روابط المتابعة',
+    let rows = '';
+    for (let i = 0; i < list.length; i++) {
+      const r = list[i];
+      rows += '<tr><td style="padding:8px 0">' + h(r.programName) + '<br><small style="color:#6F6F6E">' + h(r.regId) + ' — ' + h(r.status) + '</small></td><td style="padding:8px 0;text-align:left"><a href="' + h(yield* trackLink(r)) + '" style="color:#1C437D">فتح</a></td></tr>';
+    }
+    yield* mail(list[0].email, 'روابط متابعة تسجيلاتك — تطوع غراس', 'روابط المتابعة',
       '<p>هذه روابط تسجيلاتك في تطوع غراس:</p><table style="width:100%;border-collapse:collapse">' + rows + '</table>');
   }
   return {};
 }
 
-// ===================== لوحة الإدارة =====================
-function apiAdminLoad() {
-  const regs = table('regs').all();
-  const stampId = props().getProperty('STAMP_ID');
+// ===================== لوحة الإدارة (المرحلة الأولى) =====================
+function* apiAdminLoad(p) {
+  const regs = yield DB.all('regs');
+  const stampId = yield KV.get('STAMP_ID');
+  const w = yield* waConfig();
+  const progs = yield* allPrograms();
+  const sups = yield* activeSupervisors();
   return {
-    programs: allPrograms().map(function (p) { const o = publicProgram(p, regs); delete o.charterText; return o; }),
-    supervisors: activeSupervisors().map(function (s) { return { id: s.id, name: s.name, title: s.title, hasSignature: !!s.signatureId }; }),
-    settings: { alertEmail: alertEmail(), hasStamp: !!stampId, stamp: stampId ? dataUrl(stampId) : '', hasUploader: !!props().getProperty('UPLOADER_HASH'),
-      wa: (function (w) { return { phoneNumberId: w.phoneNumberId, template: w.template, lang: w.lang, url: w.url, hasKey: !!w.apiKey, ready: !!(w.apiKey && w.phoneNumberId) }; })(waConfig()) },
+    programs: progs.map(function (x) { const o = publicProgram(x, regs); delete o.charterText; return o; }),
+    supervisors: sups.map(function (s) { return { id: s.id, name: s.name, title: s.title, hasSignature: !!s.signatureId }; }),
+    settings: { alertEmail: yield* alertEmail(), hasStamp: !!stampId, stamp: stampId ? yield* dataUrl(stampId) : '', hasUploader: !!(yield KV.get('UPLOADER_HASH')),
+      wa: { phoneNumberId: w.phoneNumberId, template: w.template, lang: w.lang, url: w.url, hasKey: !!w.apiKey, ready: !!(w.apiKey && w.phoneNumberId) },
+      phase2: yield* settings(), env: ENV },
     regs: regs.reverse().map(lightReg)
   };
 }
 
-function apiRegDetail(p) {
-  const r = regById(p.regId), prog = getProgram(r.programId) || { name: r.programName, questions: [] };
+function* apiRegDetail(p) {
+  const r = yield* regById(p.regId), prog = (yield* getProgram(r.programId)) || { name: r.programName, questions: [] };
   const files = J(r.files, {});
   const o = lightReg(r);
   Object.assign(o, { person: J(r.person, {}), answers: J(r.answers, {}), note: r.note, reason: r.reason,
     approvedBy: r.approvedBy, approvedAt: r.approvedAt, hasFinal: !!r.finalId, finalUrl: r.finalUrl,
-    files: Object.keys(files).map(function (k) { return { key: k }; }), signature: r.signatureId ? dataUrl(r.signatureId) : '',
+    files: Object.keys(files).map(function (k) { return { key: k }; }), signature: r.signatureId ? yield* dataUrl(r.signatureId) : '',
     hasEmployerFile: !!r.employerId, employerPhone: r.employerPhone, employerSignedAt: r.employerSignedAt, waStatus: r.waStatus,
-    employerLink: r.status === STATUS.EMPLOYER && r.employerToken ? employerLink(r) : '' });
-  return { reg: o, program: publicProgram(prog, []) };
+    employerLink: r.status === STATUS.EMPLOYER && r.employerToken ? yield* employerLink(r) : '',
+    guardianName: r.guardianName, guardianPhone: r.guardianPhone, guardianSignedAt: r.guardianSignedAt, guardianWaStatus: r.guardianWaStatus,
+    guardianLink: r.status === STATUS.GUARDIAN && r.guardianToken ? yield* signerLink(r, 'guardian') : '',
+    pmBy: r.pmBy, pmAt: r.pmAt, sentAt: r.sentAt, platformStatus: r.platformStatus });
+  const out = { reg: o, program: publicProgram(prog, []) };
+  if (r.roleId) { out.role = publicRole(yield DB.get('roles', r.roleId)); out.protection = yield* protectionStatus(r.nationalId); }
+  return out;
 }
 
-function apiAdminFile(p) {
-  const r = regById(p.regId);
-  if (p.kind === 'final') { if (!r.finalId) fail('لا توجد وثيقة معتمدة'); return fileOut(DriveApp.getFileById(r.finalId)); }
-  if (p.kind === 'draft') { ensureDraft(r, getProgram(r.programId)); return fileOut(DriveApp.getFileById(r.draftId)); }
-  if (p.kind === 'employer') { if (!r.employerId) fail('لم تُرفع وثيقة صاحب العمل'); return fileOut(DriveApp.getFileById(r.employerId)); }
+function* apiAdminFile(p) {
+  const r = yield* regById(p.regId);
+  if (p.kind === 'final') { if (!r.finalId) fail('لا توجد وثيقة معتمدة'); return yield* fileOut(r.finalId); }
+  if (p.kind === 'draft') { yield* ensureDraft(r, yield* getProgram(r.programId)); return yield* fileOut(r.draftId); }
+  if (p.kind === 'employer') { if (!r.employerId) fail('لم تُرفع وثيقة صاحب العمل'); return yield* fileOut(r.employerId); }
   const files = J(r.files, {});
   if (!files[p.kind]) fail('الملف غير موجود');
-  return fileOut(DriveApp.getFileById(files[p.kind]));
+  return yield* fileOut(files[p.kind]);
 }
 
-function apiCheckSupervisor(p) {
-  const s = checkSupervisor(p.supervisorId, p.code);
-  const stampId = props().getProperty('STAMP_ID');
+function* apiCheckSupervisor(p) {
+  const s = yield* checkSupervisor(p.supervisorId, p.code);
+  const stampId = yield KV.get('STAMP_ID');
   if (!stampId) fail('لم يُرفع ختم الجمعية بعد، ارفعه من الإعدادات');
-  return { name: s.name, title: s.title, signature: dataUrl(s.signatureId), stamp: dataUrl(stampId) };
+  return { name: s.name, title: s.title, signature: yield* dataUrl(s.signatureId), stamp: yield* dataUrl(stampId) };
 }
 
-function apiApprove(p) {
-  const s = checkSupervisor(p.supervisorId, p.code);
-  const r = regById(p.regId);
+function* apiApprove(p) {
+  const s = yield* checkSupervisor(p.supervisorId, p.code);
+  const r = yield* regById(p.regId);
   if (r.status !== STATUS.PENDING) fail('هذا التسجيل ليس بانتظار الاعتماد');
   if (r.employerRequired === YES && !r.employerSigId && !r.employerId) fail('لم يوقّع صاحب العمل بعد');
-  const prog = getProgram(r.programId) || { name: r.programName, questions: [] };
-  const appr = { name: s.name, title: s.title, signatureId: s.signatureId, date: new Date() };
-  let blob;
+  if (r.guardianRequired === YES && !r.guardianSigId) fail('لم يوقّع ولي الأمر بعد');
+  const prog = (yield* getProgram(r.programId)) || { name: r.programName, questions: [] };
+  if (r.roleId) yield* assertProtection(r);
+  const appr = { name: s.name, title: s.title, signatureId: s.signatureId, date: now() };
   if (r.employerId && !p.merged) {
-    const charter = buildPdf(r, prog, appr);
-    const emp = DriveApp.getFileById(r.employerId).getBlob();
-    return { needMerge: true, charter: Utilities.base64Encode(charter.getBytes()),
-      employer: { b64: Utilities.base64Encode(emp.getBytes()), mime: emp.getContentType(), name: emp.getName() } };
+    const charter = yield* buildPdf(r, prog, appr);
+    const emp = yield Files.get(r.employerId);
+    return { needMerge: true, charter: charter.b64, employer: { b64: emp.b64, mime: emp.mime, name: emp.name } };
   }
-  blob = p.merged ? Utilities.newBlob(Utilities.base64Decode(String(p.merged).split(',').pop()), 'application/pdf') : buildPdf(r, prog, appr);
-  const lock = LockService.getScriptLock(); lock.waitLock(30000);
+  const pdf = p.merged ? String(p.merged).split(',').pop() : (yield* buildPdf(r, prog, appr)).b64;
+  let fresh;
+  yield Lock.on();
   try {
-    const fresh = regById(p.regId);
+    fresh = yield* regById(p.regId);
     if (fresh.status !== STATUS.PENDING) fail('اعتُمد هذا التسجيل أو تغيرت حالته قبل قليل');
     const name = 'ميثاق التطوع - ' + fresh.name + ' - ' + fresh.regId + '.pdf';
-    const file = subFolder(folder('approved'), prog.name || fresh.programName).createFile(blob.setName(name));
-    fresh.finalId = file.getId(); fresh.finalUrl = file.getUrl();
+    fresh.finalId = yield Files.put('approved', name, 'application/pdf', pdf, prog.name || fresh.programName);
+    fresh.finalUrl = yield Files.url(fresh.finalId);
     fresh.status = STATUS.APPROVED; fresh.approvedBy = s.name + ' — ' + s.title; fresh.approvedAt = now(); fresh.updated = now();
-    table('regs').put(fresh);
-    writeProgramSheet(fresh, prog);
-    mailVolunteerApproved(fresh, prog, file.getBlob());
-  } finally { lock.releaseLock(); }
+    yield DB.update('regs', fresh);
+  } finally { yield Lock.off(); }
+  yield Mirror.program(fresh, prog);
+  yield* mailVolunteerApproved(fresh, prog, { b64: pdf, mime: 'application/pdf', name: 'ميثاق التطوع - ' + fresh.regId + '.pdf' });
+  if (prog.kind === 'project') yield* afterAssignmentApproved(fresh, prog);
+  yield* audit(s.name, 'تعميد التسكين', fresh.regId, prog.name);
   return { status: STATUS.APPROVED };
 }
 
-function apiRequestChanges(p) {
-  const r = regById(p.regId);
-  if ([STATUS.PENDING, STATUS.EMPLOYER].indexOf(r.status) < 0) fail('لا يمكن طلب تعديل في هذه المرحلة');
+function* apiRequestChanges(p) {
+  const r = yield* regById(p.regId);
+  if ([STATUS.PENDING, STATUS.EMPLOYER, STATUS.GUARDIAN, STATUS.PM, STATUS.ASSIGNED].indexOf(r.status) < 0) fail('لا يمكن طلب تعديل في هذه المرحلة');
   const note = String(p.note || '').trim(); if (!note) fail('اكتب الملاحظة');
   r.status = STATUS.CHANGES; r.note = note.slice(0, 2000); r.updated = now();
-  table('regs').put(r);
-  writeProgramSheet(r, getProgram(r.programId));
-  mail(r.email, 'مطلوب تعديل على تسجيلك — ' + r.programName, 'مطلوب تعديل',
+  yield DB.update('regs', r);
+  yield Mirror.program(r, yield* getProgram(r.programId));
+  const link = yield* trackLink(r);
+  yield* mail(r.email, 'مطلوب تعديل على تسجيلك — ' + r.programName, 'مطلوب تعديل',
     '<p>أهلا ' + h(firstName(r.name)) + '،</p><p>راجع فريق الجمعية تسجيلك في <strong>' + h(r.programName) + '</strong>، ويحتاج تعديلا بسيطا:</p>' +
     '<p style="background:#F4F6FA;border-right:4px solid #A9CF45;padding:12px 16px;border-radius:10px">' + h(r.note) + '</p>' +
-    '<p>افتح الرابط، وعدّل المطلوب، ثم أعد الإرسال.</p>', { text: 'عدّل تسجيلك', url: trackLink(r) });
+    '<p>افتح الرابط، وعدّل المطلوب، ثم أعد الإرسال.</p>', { text: 'عدّل تسجيلك', url: link });
+  yield* notify({ phone: r.phone }, 'volunteer_update', [firstName(r.name), r.programName, 'مطلوب تعديل: ' + r.note.slice(0, 200), link], { waOnly: true, ref: r.regId });
   return {};
 }
 
-function apiReject(p) {
-  const r = regById(p.regId);
+function* apiReject(p) {
+  const r = yield* regById(p.regId);
   if (r.status === STATUS.APPROVED) fail('لا يمكن رفض تسجيل معتمد');
   const reason = String(p.reason || '').trim(); if (!reason) fail('اكتب السبب');
   r.status = STATUS.REJECTED; r.reason = reason.slice(0, 2000); r.updated = now();
-  table('regs').put(r);
-  clearConfigCache();
-  writeProgramSheet(r, getProgram(r.programId));
-  mail(r.email, 'بخصوص تسجيلك في ' + r.programName, 'شكرا لاهتمامك',
+  yield DB.update('regs', r);
+  yield Cache.del('config');
+  yield Mirror.program(r, yield* getProgram(r.programId));
+  yield* mail(r.email, 'بخصوص تسجيلك في ' + r.programName, 'شكرا لاهتمامك',
     '<p>أهلا ' + h(firstName(r.name)) + '،</p><p>نشكرك على رغبتك في التطوع معنا في <strong>' + h(r.programName) + '</strong>. نعتذر عن عدم قبول التسجيل هذه المرة، للسبب التالي:</p>' +
     '<p style="background:#F4F6FA;border-right:4px solid #C4332B;padding:12px 16px;border-radius:10px">' + h(r.reason) + '</p><p>يسعدنا تسجيلك في فرص قادمة.</p>');
   return {};
 }
 
-function apiSaveProgram(p) {
+// حفظ برنامج (المرحلة الأولى) أو مشروع (المرحلة الثانية، تكمله projects)
+function* apiSaveProgram(p) {
   const x = p.program || {};
-  const t = table('programs');
-  let row = x.id ? t.find('id', x.id) : null;
+  let row = x.id ? yield DB.get('programs', x.id) : null;
   if (x.id && !row) fail('البرنامج غير موجود');
   const isGeneral = row && row.kind === 'general';
   const name = String(x.name || '').trim(); if (!name) fail('اكتب اسم البرنامج');
   const states = isGeneral ? ['مفتوح', 'مغلق'] : ['مفتوح', 'مغلق', 'مؤرشف'];
-  const o = row || { id: 'p' + Utilities.getUuid().replace(/-/g, '').slice(0, 8), kind: 'program', order: String(t.all().length) };
+  const o = row || Object.assign(blankRow('programs'), { id: yield* newId('p'), kind: 'program', order: String(yield DB.count('programs')), created: now() });
   Object.assign(o, {
     name: name.slice(0, 120), desc: str(x.desc, 1500), state: states.indexOf(x.state) >= 0 ? x.state : 'مغلق',
     location: str(x.location, 300), startDate: str(x.startDate, 10), endDate: str(x.endDate, 10),
@@ -587,30 +1122,32 @@ function apiSaveProgram(p) {
     timeFrom: str(x.timeFrom, 5), timeTo: str(x.timeTo, 5), hours: digits(x.hours).slice(0, 5), seats: digits(x.seats).slice(0, 5),
     gender: ['الكل', 'رجال', 'نساء'].indexOf(x.gender) >= 0 ? x.gender : 'الكل', employerSig: x.employerSig ? YES : NO,
     extras: JSON.stringify((x.extras || []).filter(function (e) { return e && e.k; }).slice(0, 30).map(function (e) { return { k: str(e.k, 60), v: str(e.v, 1000) }; })),
-    questions: JSON.stringify(cleanQuestions(x.questions)),
+    questions: JSON.stringify(yield* cleanQuestions(x.questions)),
     image: /^data:image\/(jpeg|png|webp);base64,/.test(x.image || '') && x.image.length < 49000 ? x.image : '',
     platform: JSON.stringify(cleanPlatform(x.platform)),
     updated: now()
   });
-  // القالب
+  yield* applyTemplate(o, p, name);
+  if (row) yield DB.update('programs', o); else yield DB.insert('programs', o);
+  yield Cache.del('config');
+  return { id: o.id };
+}
+function* applyTemplate(o, p, name) {
   if (p.template && p.template.b64) {
-    const doc = convertToDoc(p.template, folder('templates'), 'قالب ميثاق - ' + name);
-    o.templateId = doc; o.templateName = p.template.name;
+    const bytes = Math.floor(String(p.template.b64).split(',').pop().length * 3 / 4);
+    if (bytes > CONFIG.MAX_FILE_MB * 1048576) fail('ملف القالب كبير');
+    o.templateId = yield Docs.importWord(p.template, 'قالب ميثاق - ' + name); o.templateName = p.template.name;
   } else if (p.templateLink) {
     const m = String(p.templateLink).match(/\/d\/([\w-]{20,})/) || String(p.templateLink).match(/^([\w-]{25,})$/);
     if (!m) fail('رابط Google Docs غير صحيح');
-    try { DocumentApp.openById(m[1]); } catch (err) { fail('ما قدرنا نفتح ملف Google Docs. تأكد أنه مشارك مع حساب ' + Session.getEffectiveUser().getEmail()); }
-    o.templateId = m[1]; o.templateName = DriveApp.getFileById(m[1]).getName();
+    const info = yield Docs.check(m[1]);
+    o.templateId = m[1]; o.templateName = info.name;
   }
   if (o.templateId) {
-    try { o.charterText = templateText(o.templateId); } catch (err) { fail('تعذر قراءة القالب: تأكد أن الملف موجود ولديك صلاحية عليه'); }
+    try { o.charterText = yield Docs.text(o.templateId); } catch (err) { fail('تعذر قراءة القالب: تأكد أن الملف موجود ولديك صلاحية عليه'); }
   } else o.charterText = '';
-  if (row) t.put(o); else t.add(o);
-  clearConfigCache();
-  return { id: o.id };
 }
 
-// بيانات منصة العمل التطوعي (حقول دليل إنشاء الفرصة التطوعية)
 function cleanPlatform(x) {
   x = x || {};
   const t = ['mainField', 'subField', 'coordinator', 'coordinatorPhone', 'level', 'participation', 'publishDate', 'volunteerType', 'disability', 'disabilityTypes', 'languages', 'interview', 'supervisor', 'videoUrl'];
@@ -624,128 +1161,125 @@ function cleanPlatform(x) {
   b.forEach(function (k) { o[k] = !!x[k]; });
   return o;
 }
-// واجهة موظف منصة التطوع: البرامج ببيانات المنصة، والمتطوعون المعتمدون
-function apiPlatformLoad() {
+function* apiPlatformLoad() {
   const vols = {};
-  table('volunteers').all().forEach(function (v) { vols[v.nationalId] = v; });
-  const regs = table('regs').all().filter(function (r) { return r.status === STATUS.APPROVED; }).map(function (r) {
-    const per = Object.assign({}, vols[r.nationalId] || {}, J(r.person, {})); delete per._row;
-    return { regId: r.regId, programId: r.programId, approvedAt: r.approvedAt, person: per };
+  (yield DB.all('volunteers')).forEach(function (v) { vols[v.nationalId] = v; });
+  const all = yield DB.all('regs');
+  const regs = all.filter(function (r) { return r.status === STATUS.APPROVED || r.status === STATUS.ENDED; }).map(function (r) {
+    const per = Object.assign({}, vols[r.nationalId] || {}, J(r.person, {}));
+    return { regId: r.regId, programId: r.programId, approvedAt: r.approvedAt, person: per, roleTitle: r.roleTitle, platformStatus: r.platformStatus || '', platformUpdated: r.platformUpdated || '' };
   });
-  const all = table('regs').all();
-  const programs = allPrograms().filter(function (p) { return p.kind !== 'general'; }).map(function (p) {
+  const programs = (yield* allPrograms()).filter(function (p) { return p.kind !== 'general'; }).map(function (p) {
     const o = publicProgram(p, all); delete o.charterText; delete o.questions; return o;
   });
   return { programs: programs, regs: regs };
 }
 
-function apiPreviewTemplate(p) {
-  const prog = getProgram(p.programId); if (!prog) fail('البرنامج غير موجود');
-  const s = activeSupervisors().filter(function (x) { return x.signatureId; })[0];
+function* apiPreviewTemplate(p) {
+  const prog = yield* getProgram(p.programId); if (!prog) fail('البرنامج غير موجود');
+  const s = (yield* activeSupervisors()).filter(function (x) { return x.signatureId; })[0];
   const fake = { regId: 'GV-0000', created: now(), employerRequired: prog.employerSig ? YES : NO,
     person: JSON.stringify({ name: 'اسم المتطوع التجريبي', nationalId: '2000000000', nationality: 'غير سعودي', nationalityName: 'مصري',
       gender: 'ذكر', birthDate: '1995-01-01', phone: '0500000000', email: 'test@example.com', city: 'الرياض', district: 'السويدي',
       qualification: 'بكالوريوس', major: 'تربية', employer: 'جهة العمل', jobTitle: 'معلم' }) };
-  const pdf = buildPdf(fake, prog, { name: s ? s.name : 'اسم المشرف', title: s ? s.title : 'صفة المشرف', signatureId: s ? s.signatureId : '', date: new Date() });
-  return { b64: Utilities.base64Encode(pdf.getBytes()), mime: 'application/pdf', name: 'معاينة الميثاق - ' + prog.name + '.pdf' };
+  if (prog.kind === 'project') { const roles = yield DB.find('roles', { projectId: prog.id }); if (roles[0]) { fake.roleId = roles[0].id; fake.roleTitle = roles[0].title; } }
+  const pdf = yield* buildPdf(fake, prog, { name: s ? s.name : 'اسم المشرف', title: s ? s.title : 'صفة المشرف', signatureId: s ? s.signatureId : '', date: now() });
+  return { b64: pdf.b64, mime: 'application/pdf', name: 'معاينة الميثاق - ' + prog.name + '.pdf' };
 }
 
-function apiSaveSupervisor(p) {
+function* apiSaveSupervisor(p) {
   const x = p.supervisor || {};
-  const t = table('supervisors');
-  let o = x.id ? t.find('id', x.id) : null;
+  let o = x.id ? yield DB.get('supervisors', x.id) : null;
+  const isNew = !o;
   const name = str(x.name, 80), title = str(x.title, 80);
   if (!name || !title) fail('اكتب الاسم والصفة');
   if (!o) {
     if (!x.code || String(x.code).length < 4) fail('رمز الاعتماد ٤ خانات على الأقل');
     if (!x.signature) fail('ارفع صورة التوقيع');
-    o = { id: 's' + Utilities.getUuid().replace(/-/g, '').slice(0, 8), active: YES };
+    o = Object.assign(blankRow('supervisors'), { id: yield* newId('s'), active: YES });
   }
   o.name = name; o.title = title; o.updated = now();
-  if (x.code) { if (String(x.code).length < 4) fail('رمز الاعتماد ٤ خانات على الأقل'); o.codeHash = hash('sup|' + o.id + '|' + x.code); }
+  if (x.code) { if (String(x.code).length < 4) fail('رمز الاعتماد ٤ خانات على الأقل'); o.codeHash = yield* hash('sup|' + o.id + '|' + x.code); }
   if (x.signature) {
-    if (o.signatureId) trash(o.signatureId);
-    o.signatureId = folder('signatures').createFile(Utilities.newBlob(Utilities.base64Decode(String(x.signature).split(',').pop()), 'image/png', 'توقيع المشرف - ' + name + '.png')).getId();
+    if (o.signatureId) yield Files.del(o.signatureId);
+    o.signatureId = yield Files.put('signatures', 'توقيع المشرف - ' + name + '.png', 'image/png', String(x.signature).split(',').pop());
   }
-  if (o._row) t.put(o); else t.add(o);
+  if (isNew) yield DB.insert('supervisors', o); else yield DB.update('supervisors', o);
   return {};
 }
-
-function apiRemoveSupervisor(p) {
-  const t = table('supervisors'), o = t.find('id', p.id);
+function* apiRemoveSupervisor(p) {
+  const o = yield DB.get('supervisors', p.id);
   if (!o) fail('المشرف غير موجود');
-  o.active = NO; o.updated = now(); t.put(o);
+  o.active = NO; o.updated = now(); yield DB.update('supervisors', o);
   return {};
 }
 
-function apiSaveSettings(p) {
-  const P = props();
+function* apiSaveSettings(p) {
   if (p.alertEmail != null) {
     const em = String(p.alertEmail).trim();
-    if (em && !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(em)) fail('البريد غير صحيح');
-    P.setProperty('ALERT_EMAIL', em || CONFIG.ALERT_EMAIL);
+    if (em && !okEmail(em)) fail('البريد غير صحيح');
+    yield KV.set('ALERT_EMAIL', em || CONFIG.ALERT_EMAIL);
   }
   if (p.stamp) {
-    const old = P.getProperty('STAMP_ID');
-    const f = folder('signatures').createFile(Utilities.newBlob(Utilities.base64Decode(String(p.stamp).split(',').pop()), 'image/png', 'ختم الجمعية.png'));
-    P.setProperty('STAMP_ID', f.getId());
-    if (old) trash(old);
+    const old = yield KV.get('STAMP_ID');
+    yield KV.set('STAMP_ID', yield Files.put('signatures', 'ختم الجمعية.png', 'image/png', String(p.stamp).split(',').pop()));
+    if (old) yield Files.del(old);
   }
   if (p.uploaderCode) {
     if (String(p.uploaderCode).length < 6) fail('رمز موظف المنصة ٦ خانات على الأقل');
-    if (hash(String(p.uploaderCode)) === P.getProperty('ADMIN_HASH')) fail('رمز موظف المنصة لازم يختلف عن رمز الإدارة');
-    P.setProperty('UPLOADER_HASH', hash(String(p.uploaderCode)));
+    const hc = yield* hash(String(p.uploaderCode));
+    if (hc === (yield KV.get('ADMIN_HASH'))) fail('رمز موظف المنصة لازم يختلف عن رمز الإدارة');
+    yield KV.set('UPLOADER_HASH', hc);
   }
   if (p.wa) {
     const w = p.wa;
-    P.setProperty('WA_PHONE_ID', str(w.phoneNumberId, 60).replace(/\s/g, ''));
-    P.setProperty('WA_TEMPLATE', str(w.template, 120) || CONFIG.WA_TEMPLATE);
-    P.setProperty('WA_LANG', str(w.lang, 12) || CONFIG.WA_LANG);
+    yield KV.set('WA_PHONE_ID', str(w.phoneNumberId, 60).replace(/\s/g, ''));
+    yield KV.set('WA_TEMPLATE', str(w.template, 120) || CONFIG.WA_TEMPLATE);
+    yield KV.set('WA_LANG', str(w.lang, 12) || CONFIG.WA_LANG);
     const u = str(w.url, 300);
     if (u && !/^https:\/\/[^\s"'<>]+$/.test(u)) fail('عنوان الإرسال غير صحيح');
-    P.setProperty('WA_URL', u);
-    if (w.apiKey) P.setProperty('WA_KEY', str(w.apiKey, 400));
+    yield KV.set('WA_URL', u);
+    if (w.apiKey) yield KV.set('WA_KEY', str(w.apiKey, 400));
   }
   if (p.newAdminCode) {
     if (String(p.newAdminCode).length < 6) fail('رمز الدخول ٦ خانات على الأقل');
-    P.setProperty('ADMIN_HASH', hash(String(p.newAdminCode)));
+    yield KV.set('ADMIN_HASH', yield* hash(String(p.newAdminCode)));
   }
+  if (p.phase2) yield KV.set('SETTINGS', JSON.stringify(cleanSettings(p.phase2, yield* settings())));
   return {};
 }
 
-function apiAdminVolunteers() {
+function* apiAdminVolunteers() {
   const progs = {};
-  allPrograms().forEach(function (p) { progs[p.id] = p; });
-  const vols = table('volunteers').all().map(function (v) { delete v._row; return v; });
-  const regs = table('regs').all().map(function (r) {
+  (yield* allPrograms()).forEach(function (p) { progs[p.id] = p; });
+  const vols = yield DB.all('volunteers');
+  const regs = (yield DB.all('regs')).map(function (r) {
     const p = progs[r.programId] || {};
     return { regId: r.regId, nationalId: r.nationalId, programName: r.programName, status: r.status, hours: p.hours || '',
-      startDate: p.startDate || '', endDate: p.endDate || '', created: r.created, approvedAt: r.approvedAt, person: J(r.person, {}) };
+      startDate: p.startDate || '', endDate: p.endDate || '', created: r.created, approvedAt: r.approvedAt, person: J(r.person, {}), roleTitle: r.roleTitle };
   });
-  return { volunteers: vols, regs: regs };
+  const credited = yield* creditedHoursByVolunteer();
+  return { volunteers: vols, regs: regs, credited: credited };
 }
-
-// حذف متطوع من ورقة «المتطوعون» فقط (تسجيلاته وعقوده تبقى)
-function apiDeleteVolunteer(p) {
+function* apiDeleteVolunteer(p) {
   const id = digits(p.nationalId);
-  const lock = LockService.getScriptLock(); lock.waitLock(30000);
+  yield Lock.on();
   try {
-    const t = table('volunteers'), o = t.find('nationalId', id);
+    const o = yield DB.get('volunteers', id);
     if (!o) fail('المتطوع غير موجود');
-    t.del(o);
-  } finally { lock.releaseLock(); }
+    yield DB.remove('volunteers', id);
+    yield* audit('الإدارة', 'حذف متطوع من السجل', id, o.name);
+  } finally { yield Lock.off(); }
   return {};
 }
-
-// رفع بيانات المتطوعين من ملف Excel (يُقرأ في المتصفح ويصل هنا صفوفا)
-function apiImportVolunteers(p) {
+function* apiImportVolunteers(p) {
   const rows = (p.rows || []).slice(0, 5000);
-  const lock = LockService.getScriptLock(); lock.waitLock(30000);
+  yield Lock.on();
   try {
-    const t = table('volunteers'), all = t.all(), idx = {};
+    const all = yield DB.all('volunteers'), idx = {};
     all.forEach(function (o) { idx[o.nationalId] = o; });
     let added = 0, updated = 0;
-    const dirty = [], fresh = [];
+    const dirty = [];
     rows.forEach(function (x) {
       const q = cleanImported(x); if (!q) return;
       const o = idx[q.nationalId];
@@ -753,13 +1287,13 @@ function apiImportVolunteers(p) {
         Object.keys(q).forEach(function (k) { if (q[k]) o[k] = q[k]; });
         o.updated = now(); if (dirty.indexOf(o) < 0) dirty.push(o); updated++;
       } else {
-        const n = Object.assign({}, q, { source: 'ملف', created: now(), updated: now() });
-        idx[q.nationalId] = n; fresh.push(n); added++;
+        const n = Object.assign(blankRow('volunteers'), q, { source: 'ملف', created: now(), updated: now() });
+        idx[q.nationalId] = n; dirty.push(n); added++;
       }
     });
-    t.bulk(dirty, fresh);
+    yield DB.save('volunteers', dirty);
     return { added: added, updated: updated };
-  } finally { lock.releaseLock(); }
+  } finally { yield Lock.off(); }
 }
 function cleanImported(x) {
   x = x || {};
@@ -767,88 +1301,50 @@ function cleanImported(x) {
   PERSON_FIELDS.forEach(function (f) { q[f[0]] = str(x[f[0]], 150); });
   q.nationalityName = str(x.nationalityName, 60);
   q.nationalId = digits(q.nationalId);
-  if (!/^[12]\d{9}$/.test(q.nationalId) || !q.name) return null;
+  if (!okId(q.nationalId) || !q.name) return null;
   if (['سعودي', 'غير سعودي'].indexOf(q.nationality) < 0) q.nationality = q.nationalId[0] === '1' ? 'سعودي' : 'غير سعودي';
   if (['ذكر', 'أنثى'].indexOf(q.gender) < 0) q.gender = '';
   if (!/^\d{4}-\d{2}-\d{2}$/.test(q.birthDate)) q.birthDate = '';
-  q.phone = digits(q.phone); if (!/^05\d{8}$/.test(q.phone)) q.phone = '';
-  q.email = q.email.toLowerCase(); if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(q.email)) q.email = '';
+  q.phone = digits(q.phone); if (!okPhone(q.phone)) q.phone = '';
+  q.email = q.email.toLowerCase(); if (!okEmail(q.email)) q.email = '';
+  if (x.code) q.code = str(x.code, 40);
   return q;
 }
 
 // ===================== الميثاق والوثائق =====================
-function ensureDraft(r, prog) {
-  if (r.draftId) { try { DriveApp.getFileById(r.draftId); return; } catch (e) { r.draftId = ''; } }
+function* ensureDraft(r, prog) {
+  if (r.draftId && (yield Files.get(r.draftId))) return;
+  r.draftId = '';
   prog = prog || { name: r.programName, questions: [] };
-  const pdf = buildPdf(r, prog, null).setName('الميثاق بتوقيع المتطوع - ' + r.name + ' - ' + r.regId + '.pdf');
-  const f = folder('drafts').createFile(pdf);
-  r.draftId = f.getId();
-  if (r._row) table('regs').put(r);
+  const pdf = yield* buildPdf(r, prog, null);
+  r.draftId = yield Files.put('drafts', 'الميثاق بتوقيع المتطوع - ' + r.name + ' - ' + r.regId + '.pdf', 'application/pdf', pdf.b64);
+  if (yield DB.get('regs', r.regId)) yield DB.update('regs', r);
 }
-
-// يولد PDF من القالب: يضع البيانات مكان {الأماكن} والصور مكان {توقيع_المتطوع} {الختم} {توقيع_المشرف}
-function buildPdf(r, prog, appr) {
-  const tplId = prog.templateId || defaultTemplate();
-  const tmp = DriveApp.getFileById(tplId).makeCopy('مؤقت - ' + (r.regId || ''), folder('tmp'));
-  try {
-    const doc = DocumentApp.openById(tmp.getId());
-    const person = J(r.person, {});
-    const map = placeholderMap(person, prog, r, appr);
-    const stampId = props().getProperty('STAMP_ID');
-    const imgs = {
-      'توقيع_المتطوع': [r.signatureId ? blobOf(r.signatureId) : null, 150, 70],
-      'توقيع_صاحب_العمل': [r.employerSigId ? blobOf(r.employerSigId) : null, 150, 70],
-      'الختم': [appr && stampId ? blobOf(stampId) : null, 105, 105],
-      'توقيع_المشرف': [appr && appr.signatureId ? blobOf(appr.signatureId) : null, 150, 70]
-    };
-    const parts = [doc.getBody(), doc.getHeader(), doc.getFooter()].filter(function (x) { return x; });
-    // قالب قديم بلا مكان لتوقيع صاحب العمل: نضيفه في آخر الميثاق
-    if (r.employerSigId && !parts.some(function (sec) { return sec.findText(phRx('توقيع_صاحب_العمل')); })) {
-      doc.getBody().appendParagraph('توقيع صاحب العمل (إلكترونيا ' + fmtDate(String(r.employerSignedAt || '').slice(0, 10)) + '): {توقيع_صاحب_العمل}').setLeftToRight(false).setAlignment(DocumentApp.HorizontalAlignment.RIGHT);
-    }
-    parts.forEach(function (sec) {
-      Object.keys(imgs).forEach(function (k) { putImage(sec, k, imgs[k][0], imgs[k][1], imgs[k][2]); });
-      Object.keys(map).forEach(function (k) { sec.replaceText(phRx(k), safeRepl(map[k])); });
-      sec.replaceText('\\{[^{}\\n]{1,40}\\}', '');
-    });
-    doc.saveAndClose();
-    return tmp.getAs(MimeType.PDF).setName('ميثاق التطوع - ' + (r.regId || '') + '.pdf');
-  } finally { tmp.setTrashed(true); }
+// يولّد PDF من القالب: البيانات مكان {الأماكن} والصور مكان {توقيع_المتطوع} {توقيع_صاحب_العمل} {توقيع_ولي_الأمر} {الختم} {توقيع_المشرف}
+function* buildPdf(r, prog, appr) {
+  const person = J(r.person, {});
+  const role = r.roleId ? yield DB.get('roles', r.roleId) : null;
+  const stampId = yield KV.get('STAMP_ID');
+  const job = {
+    templateId: prog.templateId || '',
+    name: 'ميثاق التطوع - ' + (r.regId || ''),
+    map: placeholderMap(person, prog, r, appr, role),
+    images: {
+      'توقيع_المتطوع': [r.signatureId || '', 150, 70],
+      'توقيع_صاحب_العمل': [r.employerSigId || '', 150, 70],
+      'توقيع_ولي_الأمر': [r.guardianSigId || '', 150, 70],
+      'الختم': [appr && stampId ? stampId : '', 105, 105],
+      'توقيع_المشرف': [appr && appr.signatureId ? appr.signatureId : '', 150, 70]
+    },
+    // قالب قديم بلا مكان للتوقيع: يضاف في آخر الميثاق
+    append: []
+  };
+  if (r.employerSigId) job.append.push({ key: 'توقيع_صاحب_العمل', text: 'توقيع صاحب العمل (إلكترونيا ' + fmtDate(String(r.employerSignedAt || '').slice(0, 10)) + '): {توقيع_صاحب_العمل}' });
+  if (r.guardianSigId) job.append.push({ key: 'توقيع_ولي_الأمر', text: 'موافقة ولي الأمر ' + (r.guardianName || '') + ' (إلكترونيا ' + fmtDate(String(r.guardianSignedAt || '').slice(0, 10)) + '): {توقيع_ولي_الأمر}' });
+  if (role) job.append.push({ key: 'الدور', text: 'الدور: {الدور} — المهام: {مهام_الدور} — الساعات: {ساعات_الدور} — النقل: {تكلفة_النقل} — الإعاشة: {تكلفة_الإعاشة} — التعامل المباشر مع الأطفال: {التعامل_مع_الأطفال}' });
+  return yield Docs.render(job);
 }
-
-function phRx(k) {
-  return '\\{\\s*' + k.split('_').map(function (s) { return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'); }).join('[ _]') + '\\s*\\}';
-}
-function safeRepl(v) { return String(v == null ? '' : v).replace(/\$/g, '＄').replace(/\\/g, '／'); }
-
-function putImage(sec, key, blob, maxW, maxH) {
-  const pat = phRx(key);
-  let found = sec.findText(pat), guard = 0;
-  while (found && guard++ < 30) {
-    const t = found.getElement().asText();
-    const s = found.getStartOffset(), e = found.getEndOffsetInclusive();
-    const par = t.getParent();
-    const ptype = par.getType();
-    const full = t.getText();
-    const tail = full.substring(e + 1);
-    let attrs = null;
-    try { attrs = t.getAttributes(Math.max(0, s - 1)); } catch (x) {}
-    // احذف من بداية المكان إلى نهاية النص، ثم أعد الذيل بعد الصورة
-    t.deleteText(s, full.length - 1);
-    if (blob && (ptype === DocumentApp.ElementType.PARAGRAPH || ptype === DocumentApp.ElementType.LIST_ITEM)) {
-      const idx = par.getChildIndex(t);
-      const img = par.insertInlineImage(idx + 1, blob);
-      const w = img.getWidth(), hh = img.getHeight(), k = Math.min(maxW / w, maxH / hh, 1.5);
-      img.setWidth(Math.round(w * k)).setHeight(Math.round(hh * k));
-      if (tail) { const nt = par.insertText(idx + 2, tail); if (attrs) { try { nt.setAttributes(attrs); } catch (x) {} } }
-    } else if (tail) {
-      t.appendText(tail);
-    }
-    found = sec.findText(pat);
-  }
-}
-
-function placeholderMap(person, prog, r, appr) {
+function placeholderMap(person, prog, r, appr, role) {
   const m = {};
   PERSON_FIELDS.forEach(function (f) {
     m[f[2]] = f[0] === 'nationality' ? nationalityText(person) : f[0] === 'birthDate' ? fmtDate(person.birthDate) : (person[f[0]] || '');
@@ -861,21 +1357,847 @@ function placeholderMap(person, prog, r, appr) {
   m['الوقت'] = programTime(prog);
   m['الساعات'] = prog.hours ? toAr(prog.hours) : '';
   m['رقم_التسجيل'] = r.regId || '';
-  m['تاريخ_التسجيل'] = fmtDate(r.created || new Date());
-  m['التاريخ'] = fmtDate(new Date());
+  m['تاريخ_التسجيل'] = fmtDate(r.created || now());
+  m['التاريخ'] = fmtDate(today());
   m['اسم_المشرف'] = appr ? appr.name : '';
   m['صفة_المشرف'] = appr ? appr.title : '';
-  m['تاريخ_الاعتماد'] = appr ? fmtDate(appr.date || new Date()) : '';
+  m['تاريخ_الاعتماد'] = appr ? fmtDate(appr.date || today()) : '';
+  m['ولي_الأمر'] = r.guardianName || '';
+  m['كود_المتطوع'] = r.code || '';
+  if (role) {
+    m['الدور'] = role.title || '';
+    m['مهام_الدور'] = role.tasks || '';
+    m['ساعات_الدور'] = role.hours ? toAr(role.hours) + ' ساعة' : '';
+    m['تكلفة_النقل'] = money(role.transport) + costBasisText(role.costBasis);
+    m['تكلفة_الإعاشة'] = money(role.meal) + costBasisText(role.costBasis);
+    m['التعامل_مع_الأطفال'] = role.childContact === YES ? 'نعم' : 'لا';
+    m['ساعات_الأيام'] = scheduleText(J(prog.scheduleRaw || '', null) || prog.schedule || []);
+  }
   (prog.extras || []).forEach(function (x) { if (x && x.k) m[String(x.k).trim().replace(/\s+/g, '_')] = x.v || ''; });
   return m;
 }
+function money(v) { const n = num(v); return n ? toAr(round2(n)) + ' ريال' : '—'; }
+function costBasisText(b) { return { day: ' عن كل يوم حضور', hour: ' عن كل ساعة', month: ' شهريا', program: ' للبرنامج كاملا' }[b] || ''; }
 
-// تحويل ملف Word إلى Google Docs داخل مجلد القوالب
-function convertToDoc(file, parent, name) {
+function* defaultText() {
+  const v = yield Cache.get('default_text');
+  if (v) return v;
+  let t = '';
+  try { t = yield Docs.text(yield Docs.defaultTemplate()); } catch (e) { yield Sys.log(String(e)); }
+  try { if (t) yield Cache.put('default_text', t, 3600); } catch (e) {}
+  return t;
+}
+
+// ===================== الإيميلات =====================
+function* mailVolunteerReceived(r, prog) {
+  const waits = {};
+  waits[STATUS.EMPLOYER] = '<p><strong>باقي خطوة وحدة:</strong> أرسلنا رابط التوقيع لصاحب العمل على الواتساب. يفتحه ويقرأ الميثاق ويوقّع من جواله، وأول ما يوقّع يوصل طلبك للمشرف للاعتماد.</p>';
+  waits[STATUS.GUARDIAN] = '<p><strong>باقي خطوة وحدة:</strong> أرسلنا رابط الموافقة والتوقيع لولي أمرك على الواتساب. أول ما يوقّع يوصل طلبك لمدير المشروع.</p>';
+  waits[STATUS.PM] = '<p>تسجيلك الآن عند مدير المشروع للموافقة والتسكين، ثم تعتمده الإدارة وتوصلك الوثيقة المعتمدة على هذا البريد.</p>';
+  const body = '<p>أهلا ' + h(firstName(r.name)) + '،</p><p>وصلنا تسجيلك في <strong>' + h(prog.name) + '</strong>' + (r.roleTitle ? ' (دور: ' + h(r.roleTitle) + ')' : '') + '، ورقم تسجيلك <strong dir="ltr">' + h(r.regId) + '</strong>.</p>' +
+    (waits[r.status] || '<p>تسجيلك الآن عند فريق الجمعية للمراجعة والاعتماد، وتوصلك الوثيقة المعتمدة على هذا البريد.</p>') +
+    '<p style="color:#6F6F6E;font-size:13px">احتفظ بهذا الإيميل؛ الرابط خاص بك ويفتح تسجيلك من أي جهاز.</p>';
+  const title = r.status === STATUS.EMPLOYER ? 'خطوة أخيرة: توقيع صاحب العمل' : r.status === STATUS.GUARDIAN ? 'خطوة أخيرة: توقيع ولي الأمر' : 'وصل تسجيلك';
+  yield* mail(r.email, 'وصل تسجيلك في ' + prog.name + ' — تطوع غراس', title, body, { text: 'متابعة التسجيل', url: yield* trackLink(r) });
+}
+function* mailVolunteerApproved(r, prog, pdf) {
+  yield* mail(r.email, 'اعتُمد تسجيلك في ' + prog.name + ' — تطوع غراس', 'مبروك، اعتُمد تسجيلك',
+    '<p>أهلا ' + h(firstName(r.name)) + '،</p><p>اعتمدت الجمعية تسجيلك في <strong>' + h(prog.name) + '</strong>' + (r.roleTitle ? ' بدور <strong>' + h(r.roleTitle) + '</strong>' : '') + '. أرفقنا لك ميثاق التطوع موقعا ومختوما من جميع الأطراف.</p>' +
+    (prog.startDate ? '<p>يبدأ البرنامج في ' + fmtDate(prog.startDate) + (prog.location ? ' — ' + h(prog.location) : '') + '.</p>' : '') +
+    (prog.kind === 'project' ? '<p>من رابط المتابعة تحضّر بنفسك في موعدك، وتشوف ساعاتك المعتمدة في أي وقت.</p>' : '') +
+    '<p>نتطلع لأثرك معنا.</p>', { text: 'متابعة التسجيل', url: yield* trackLink(r) }, [pdf]);
+}
+function regSummaryHtml(r) {
+  const row = function (k, v) { return v ? '<tr><td style="padding:4px 0;color:#6F6F6E;width:130px">' + k + '</td><td style="padding:4px 0">' + h(v) + '</td></tr>' : ''; };
+  return '<table style="width:100%;border-collapse:collapse;margin:0 0 12px">' + row('الاسم', r.name) + row('البرنامج', r.programName) + row('الدور', r.roleTitle) +
+    row('رقم التسجيل', r.regId) + row('الجنسية', r.nationality) + row('الجوال', r.phone) + row('البريد', r.email) + row('الحالة', r.status) + '</table>';
+}
+
+// ===================== أدوات البيانات =====================
+function* allPrograms() { return (yield DB.all('programs')).map(programFromRow); }
+function* getProgram(id) { const o = id ? yield DB.get('programs', id) : null; return o ? programFromRow(o) : null; }
+function programFromRow(o) {
+  return {
+    id: o.id, order: Number(o.order) || 0, state: o.state || 'مغلق', kind: o.kind || 'program', name: o.name, desc: o.desc,
+    location: o.location, startDate: o.startDate, endDate: o.endDate,
+    days: o.days ? o.days.split('،').map(function (s) { return s.trim(); }).filter(function (s) { return s; }) : [],
+    timeFrom: o.timeFrom, timeTo: o.timeTo, hours: o.hours, seats: o.seats, gender: o.gender || 'الكل',
+    employerSig: o.employerSig === YES, extras: J(o.extras, []), questions: J(o.questions, []),
+    templateId: o.templateId, templateName: o.templateName, charterText: o.charterText, image: o.image, platform: J(o.platform, {}),
+    managerId: o.managerId || '', deputyId: o.deputyId || '', projStatus: o.projStatus || '', gherasProgram: o.gherasProgram || '',
+    size: o.size || '', schedule: J(o.schedule, []), geo: J(o.geo, null), midCheck: o.midCheck === YES, inviteCode: o.inviteCode || '',
+    submittedAt: o.submittedAt || '', projApprovedAt: o.projApprovedAt || '', projApprovedBy: o.projApprovedBy || '', returnNote: o.returnNote || '',
+    clonedFrom: o.clonedFrom || '', createdBy: o.createdBy || '', created: o.created || ''
+  };
+}
+function publicProgram(p, regs) {
+  const used = regs.filter(function (r) { return r.programId === p.id && r.status !== STATUS.REJECTED; }).length;
+  const o = Object.assign({}, p);
+  delete o.templateId; delete o.inviteCode;
+  o.used = used;
+  o.seatsLeft = p.seats ? Math.max(0, Number(p.seats) - used) : null;
+  return o;
+}
+function lightReg(r) {
+  return { regId: r.regId, created: r.created, status: r.status, programId: r.programId, programName: r.programName, name: r.name,
+    nationalId: r.nationalId, phone: r.phone, nationality: r.nationality, saudi: r.nationality === 'سعودي',
+    employerRequired: r.employerRequired === YES, hasEmployer: !!(r.employerId || r.employerSigId), updated: r.updated,
+    roleTitle: r.roleTitle || '', guardianRequired: r.guardianRequired === YES, platformStatus: r.platformStatus || '' };
+}
+function* regByToken(t) {
+  t = String(t || '');
+  if (!/^[a-f0-9]{32,}$/.test(t)) fail('الرابط غير صحيح');
+  const r = yield DB.one('regs', { token: t });
+  if (!r) fail('الرابط غير صحيح أو منتهي');
+  return r;
+}
+function* regById(id) { const r = yield DB.get('regs', id); if (!r) fail('التسجيل غير موجود'); return r; }
+function* activeSupervisors() { return (yield DB.all('supervisors')).filter(function (s) { return s.active !== NO; }); }
+function* checkSupervisor(id, code) {
+  yield* throttle('sup');
+  const s = yield DB.get('supervisors', id);
+  if (!s || s.active === NO || !code || s.codeHash !== (yield* hash('sup|' + s.id + '|' + code))) { yield* failed('sup'); fail('رمز الاعتماد غير صحيح'); }
+  if (!s.signatureId) fail('لم يُرفع توقيع هذا المشرف، ارفعه من صفحة المشرفين');
+  return s;
+}
+function* throttle(k) { const n = Number((yield Cache.get('fail_' + k)) || 0); if (n >= 15) fail('محاولات كثيرة خاطئة، حاول بعد ١٠ دقائق'); }
+function* failed(k) { const n = Number((yield Cache.get('fail_' + k)) || 0) + 1; yield Cache.put('fail_' + k, String(n), 600); }
+
+function cleanPerson(x) {
+  x = x || {};
+  const p = {};
+  PERSON_FIELDS.forEach(function (f) { p[f[0]] = str(x[f[0]], 150); });
+  p.nationalityName = str(x.nationalityName, 60);
+  p.nationalId = digits(p.nationalId); p.phone = digits(p.phone);
+  p.email = p.email.toLowerCase();
+  if (!okId(p.nationalId)) fail('رقم الهوية أو الإقامة غير صحيح');
+  if (!okPhone(p.phone)) fail('رقم الجوال غير صحيح');
+  if (!okEmail(p.email)) fail('البريد الإلكتروني غير صحيح');
+  if (p.name.split(/\s+/).filter(function (s) { return s; }).length < 3) fail('اكتب الاسم كاملا');
+  if (['سعودي', 'غير سعودي'].indexOf(p.nationality) < 0) fail('اختر الجنسية');
+  if (p.nationality === 'سعودي' && p.nationalId[0] !== '1') fail('رقم الهوية الوطنية يبدأ بـ ١');
+  if (p.nationality === 'غير سعودي' && p.nationalId[0] !== '2') fail('رقم الإقامة يبدأ بـ ٢');
+  if (['ذكر', 'أنثى'].indexOf(p.gender) < 0) fail('اختر الجنس');
+  if (p.nationality === 'سعودي') p.nationalityName = '';
+  return p;
+}
+function* cleanQuestions(list) {
+  const types = ['text', 'long', 'number', 'choice', 'multi', 'yesno', 'date', 'file'];
+  const out = [];
+  const src = (list || []).filter(function (q) { return q && q.label; }).slice(0, 40);
+  for (let i = 0; i < src.length; i++) {
+    const q = src[i];
+    out.push({ id: /^[\w-]{1,30}$/.test(q.id || '') ? q.id : 'q' + (yield Sys.uuid()).slice(0, 6), label: str(q.label, 200),
+      type: types.indexOf(q.type) >= 0 ? q.type : 'text', required: !!q.required,
+      options: (q.options || []).map(function (o) { return str(o, 120); }).filter(function (o) { return o; }).slice(0, 40) });
+  }
+  return out;
+}
+function cleanAnswers(prog, a) {
+  a = a || {};
+  const out = {};
+  (prog.questions || []).forEach(function (q) {
+    let v = a[q.id];
+    if (q.type === 'multi') v = (Array.isArray(v) ? v : []).map(function (x) { return str(x, 120); }).filter(function (x) { return q.options.indexOf(x) >= 0; });
+    else v = str(v, 3000);
+    if (q.id === 'q_hours' && v) { const n = Number(digits(v)); if (!(n >= 1 && n <= 8)) fail('عدد الساعات في يوم التطوع من ١ إلى ٨'); v = String(n); }
+    out[q.id] = v;
+  });
+  return out;
+}
+function answersText(prog, a) {
+  return (prog.questions || []).map(function (q) {
+    const v = a[q.id]; const t = Array.isArray(v) ? v.join('، ') : (v || '—');
+    return q.label + ': ' + t;
+  }).join('\n');
+}
+function* saveQuestionFiles(prog, r, files, prev) {
+  const out = Object.assign({}, prev || {});
+  const qs = (prog.questions || []).filter(function (q) { return q.type === 'file'; });
+  for (let i = 0; i < qs.length; i++) {
+    const q = qs[i], f = files && files[q.id];
+    if (f && f.b64) {
+      if (out[q.id]) yield Files.del(out[q.id]);
+      out[q.id] = yield* saveUpload(f, 'attachments', q.label + ' - ' + r.name + ' - ' + r.regId, prog.name);
+    }
+  }
+  return out;
+}
+function* saveUpload(f, folderKey, name, sub) {
+  if (!f || !f.b64) fail('الملف مفقود');
+  const mime = /^(image\/(jpeg|png|webp)|application\/pdf)$/.test(f.mime) ? f.mime : '';
+  if (!mime) fail('نوع الملف غير مدعوم، ارفع صورة أو PDF');
+  const b64 = String(f.b64).split(',').pop();
+  if (Math.floor(b64.length * 3 / 4) > CONFIG.MAX_FILE_MB * 1048576) fail('حجم الملف أكبر من ' + toAr(CONFIG.MAX_FILE_MB) + ' م.ب');
+  const ext = mime === 'application/pdf' ? '.pdf' : mime === 'image/png' ? '.png' : '.jpg';
+  return yield Files.put(folderKey, name + ext, mime, b64, sub || '');
+}
+function* upsertVolunteer(p, verified) {
+  const o = yield DB.get('volunteers', p.nationalId);
+  if (o && o.phone && o.phone !== p.phone && !verified) return;
+  const row = o || Object.assign(blankRow('volunteers'), { created: now(), source: 'تسجيل' });
+  Object.assign(row, p, { updated: now() });
+  if (o) yield DB.update('volunteers', row); else yield DB.insert('volunteers', row);
+}
+function* nextRegId() {
+  const n = Number((yield KV.get('SEQ')) || 1000) + 1;
+  yield KV.set('SEQ', String(n));
+  return 'GV-' + n;
+}
+function* fileOut(id, name) {
+  const f = yield Files.get(id);
+  if (!f) fail('الملف غير موجود');
+  return { b64: f.b64, mime: f.mime, name: name || f.name };
+}
+function* dataUrl(id) { const f = id ? yield Files.get(id) : null; return f ? 'data:' + f.mime + ';base64,' + f.b64 : ''; }
+function* trackLink(r) { return ((yield* siteBase()) || '') + 'index.html#t=' + r.token; }
+function programTime(p) { return p.timeFrom && p.timeTo ? 'من ' + fmtTime(p.timeFrom) + ' إلى ' + fmtTime(p.timeTo) : ''; }
+function nationalityText(p) { return p.nationality === 'سعودي' ? 'سعودي' : (p.nationalityName || 'غير سعودي'); }
+
+// ———— core/20-auth.js ————
+/* الحسابات والدخول.
+ * - رمز الإدارة (المرحلة الأولى) يبقى يعمل: صلاحية admin، ورمز موظف المنصة: صلاحية platform.
+ * - الحسابات بالأسماء (مدير مشروع، نائب، المعتمدون، مسؤول المنصة…) تدخل برمز تحقق يصل الواتساب أو البريد،
+ *   وتنشأ لها جلسة ٣٠ يوما. في بيئة الاختبار يظهر الرمز على الشاشة.
+ * - روابط الدخول بضغطة (في رسائل الاعتماد) تفتح الجلسة مباشرة لعملية محددة. */
+
+const SESSION_DAYS = 30;
+
+function* staffList() { return (yield DB.all('staff')).filter(function (s) { return s.active !== NO; }); }
+function staffRoles(s) { return String(s.roles || '').split(',').map(function (x) { return x.trim(); }).filter(Boolean); }
+function publicStaff(s) { return s ? { id: s.id, name: s.name, phone: s.phone, email: s.email, nationalId: s.nationalId, roles: staffRoles(s), title: s.title, active: s.active !== NO } : null; }
+
+// من هو صاحب الطلب؟ { kind, id, name, roles }
+function* whoAmI(p) {
+  if (p.admin) {
+    yield* throttle('admin');
+    const hc = yield* hash(String(p.admin));
+    if (hc === (yield KV.get('ADMIN_HASH'))) return { kind: 'code', id: 'admin', name: 'الإدارة', roles: ['admin'] };
+    const up = yield KV.get('UPLOADER_HASH');
+    if (up && hc === up) return { kind: 'code', id: 'uploader', name: 'موظف منصة التطوع', roles: ['platform'] };
+    yield* failed('admin'); fail('رمز الدخول غير صحيح', 'auth');
+  }
+  if (p.sess) {
+    const t = String(p.sess);
+    if (!/^[a-f0-9]{32,}$/.test(t)) fail('انتهت الجلسة، ادخل من جديد', 'auth');
+    const s = yield DB.get('sessions', t);
+    if (!s || stampMs(s.expires) < nowMs()) fail('انتهت الجلسة، ادخل من جديد', 'auth');
+    const st = yield DB.get('staff', s.who);
+    if (!st || st.active === NO) fail('الحساب غير نشط', 'auth');
+    return { kind: 'staff', id: st.id, name: st.name, roles: staffRoles(st), phone: st.phone, email: st.email, nationalId: st.nationalId };
+  }
+  fail('سجّل الدخول أولا', 'auth');
+}
+function has(who, role) { return who.roles.indexOf(role) >= 0 || who.roles.indexOf('admin') >= 0; }
+function need(who, roles) {
+  if (who.roles.indexOf('admin') >= 0) return;
+  for (let i = 0; i < roles.length; i++) if (who.roles.indexOf(roles[i]) >= 0) return;
+  fail('ليس لديك صلاحية لهذه العملية', 'perm');
+}
+
+// ——— رمز التحقق ———
+function* apiOtpStart(p) {
+  const key = digits(p.login);
+  if (!key) fail('اكتب جوالك أو رقم هويتك');
+  const rl = 'otp_rl_' + key, n = Number((yield Cache.get(rl)) || 0);
+  if (n >= 5) fail('طلبات كثيرة، حاول بعد ١٠ دقائق');
+  yield Cache.put(rl, String(n + 1), 600);
+  const st = (yield* staffList()).filter(function (s) { return s.phone === key || s.nationalId === key; })[0];
+  const out = { sent: true };
+  if (!st) return out; // لا نكشف وجود الحساب
+  const code = String(100000 + Math.floor(Math.random() * 900000));
+  yield Cache.put('otp_' + st.id, JSON.stringify({ code: code, tries: 0 }), 600);
+  yield Cache.put('otp_key_' + key, st.id, 600);
+  const res = yield* notify({ phone: st.phone, email: st.email, name: st.name }, 'login_code', [code], { forceWa: false });
+  out.channel = res.channel;
+  out.to = res.channel === 'whatsapp' ? maskPhone(st.phone) : maskEmail(st.email || '');
+  if (isTest()) out.testCode = code;
+  return out;
+}
+function* apiOtpVerify(p) {
+  const key = digits(p.login), code = digits(p.code);
+  const id = yield Cache.get('otp_key_' + key);
+  if (!id) fail('اطلب رمزا جديدا');
+  const o = J(yield Cache.get('otp_' + id), null);
+  if (!o) fail('انتهت صلاحية الرمز، اطلب رمزا جديدا');
+  if (o.code !== code) {
+    o.tries++;
+    if (o.tries >= 5) { yield Cache.del('otp_' + id); fail('محاولات كثيرة، اطلب رمزا جديدا'); }
+    yield Cache.put('otp_' + id, JSON.stringify(o), 600);
+    fail('الرمز غير صحيح');
+  }
+  yield Cache.del('otp_' + id);
+  return yield* openSession(id);
+}
+function* openSession(staffId) {
+  const st = yield DB.get('staff', staffId);
+  if (!st || st.active === NO) fail('الحساب غير نشط');
+  const token = yield* newToken();
+  yield DB.insert('sessions', { token: token, who: st.id, kind: 'staff', created: now(), expires: now(nowMs() + SESSION_DAYS * 86400000) });
+  st.lastLogin = now(); yield DB.update('staff', st);
+  return { sess: token, me: publicStaff(st) };
+}
+function* apiLogout(p) {
+  if (p.sess) { const s = yield DB.get('sessions', String(p.sess)); if (s) { s.expires = now(); yield DB.update('sessions', s); } }
+  return {};
+}
+function* apiMe(p) {
+  const w = p.who;
+  const out = { me: { id: w.id, name: w.name, roles: w.roles, kind: w.kind }, env: ENV };
+  return out;
+}
+
+// ——— روابط الدخول بضغطة ———
+function* magicLink(staffId, purpose, ref, days) {
+  const token = yield* newToken();
+  yield DB.insert('links', { token: token, who: staffId, purpose: purpose, ref: ref || '', created: now(), expires: now(nowMs() + (days || 7) * 86400000), usedAt: '' });
+  return ((yield* siteBase()) || '') + 'admin.html#k=' + token;
+}
+function* apiMagic(p) {
+  const t = String(p.k || '');
+  if (!/^[a-f0-9]{32,}$/.test(t)) fail('الرابط غير صحيح');
+  const l = yield DB.get('links', t);
+  if (!l || stampMs(l.expires) < nowMs()) fail('انتهت صلاحية الرابط، ادخل برمز التحقق');
+  l.usedAt = now(); yield DB.update('links', l);
+  const s = yield* openSession(l.who);
+  s.purpose = l.purpose; s.ref = l.ref;
+  return s;
+}
+
+// ——— إدارة الحسابات (الإدارة) ———
+function* apiStaffList(p) {
+  need(p.who, ['admin']);
+  return { staff: (yield DB.all('staff')).map(publicStaff) };
+}
+function* apiSaveStaff(p) {
+  need(p.who, ['admin']);
+  const x = p.staff || {};
+  let o = x.id ? yield DB.get('staff', x.id) : null;
+  const isNew = !o;
+  if (x.id && !o) fail('الحساب غير موجود');
+  const name = str(x.name, 120); if (name.split(/\s+/).length < 2) fail('اكتب الاسم');
+  const phone = digits(x.phone); if (!okPhone(phone)) fail('رقم الجوال غير صحيح');
+  const email = str(x.email, 120).toLowerCase(); if (email && !okEmail(email)) fail('البريد غير صحيح');
+  const nid = digits(x.nationalId); if (nid && !okId(nid)) fail('رقم الهوية غير صحيح');
+  const roles = (x.roles || []).filter(function (r) { return ROLES[r]; });
+  const dup = (yield DB.all('staff')).filter(function (s) { return s.id !== (o && o.id) && s.active !== NO && s.phone === phone; })[0];
+  if (dup) fail('الجوال مستخدم لحساب آخر: ' + dup.name);
+  o = o || Object.assign(blankRow('staff'), { id: yield* newId('u'), created: now(), active: YES });
+  Object.assign(o, { name: name, phone: phone, email: email, nationalId: nid, roles: roles.join(','), title: str(x.title, 120), updated: now() });
+  if (x.active != null) o.active = x.active ? YES : NO;
+  if (isNew) yield DB.insert('staff', o); else yield DB.update('staff', o);
+  yield* audit(p.who.name, isNew ? 'إضافة حساب' : 'تعديل حساب', o.id, name + ' — ' + o.roles);
+  return { id: o.id };
+}
+// إنشاء حساب أو إضافة صلاحية لشخص من أسماء المنصة (سجل المتطوعين) أو حساب موجود
+function* ensureStaff(person, role, title) {
+  const all = yield DB.all('staff');
+  let o = all.filter(function (s) { return (person.id && s.id === person.id) || (person.nationalId && s.nationalId === person.nationalId) || (person.phone && s.phone === person.phone); })[0];
+  if (!o) {
+    if (!okPhone(person.phone || '')) fail('لا يوجد جوال صحيح لهذا الشخص في المنصة');
+    o = Object.assign(blankRow('staff'), { id: yield* newId('u'), name: person.name, phone: person.phone, email: person.email || '', nationalId: person.nationalId || '',
+      roles: role, title: title || '', active: YES, created: now(), updated: now() });
+    yield DB.insert('staff', o);
+    return o;
+  }
+  const roles = staffRoles(o);
+  if (roles.indexOf(role) < 0) roles.push(role);
+  o.roles = roles.join(','); o.active = YES; o.updated = now();
+  yield DB.update('staff', o);
+  return o;
+}
+// أسماء المنصة: المتطوعون والحسابات، للبحث عند اختيار مدير مشروع أو نائب
+function* apiPeopleSearch(p) {
+  need(p.who, ['admin', 'pm']);
+  const q = str(p.q, 60);
+  if (q.length < 2) return { people: [] };
+  const dq = digits(q);
+  const match = function (o) { return String(o.name || '').indexOf(q) >= 0 || (dq.length >= 4 && (String(o.phone || '').indexOf(dq) >= 0 || String(o.nationalId || '').indexOf(dq) >= 0)); };
+  const out = [], seen = {};
+  (yield DB.all('staff')).filter(match).forEach(function (s) { seen[s.phone] = 1; out.push({ id: s.id, name: s.name, phone: maskPhone(s.phone), source: 'حساب', roles: staffRoles(s) }); });
+  (yield DB.all('volunteers')).filter(match).forEach(function (v) { if (!seen[v.phone]) out.push({ nationalId: v.nationalId, name: v.name, phone: maskPhone(v.phone), source: 'متطوع' }); });
+  return { people: out.slice(0, 20) };
+}
+function* personFromPick(pick) {
+  pick = pick || {};
+  if (pick.id) { const s = yield DB.get('staff', pick.id); if (s) return { id: s.id, name: s.name, phone: s.phone, email: s.email, nationalId: s.nationalId }; }
+  if (pick.nationalId) { const v = yield DB.get('volunteers', digits(pick.nationalId)); if (v) return { name: v.name, phone: v.phone, email: v.email, nationalId: v.nationalId }; }
+  fail('اختر شخصا من القائمة');
+}
+
+// المعتمدون الثلاثة (المرحلة الثانية): تنشأ حساباتهم بأسمائهم، والأرقام تدخل من الإعدادات
+const APPROVERS = [
+  ['exec', 'عمر بن سعد آل الشيخ', 'المدير التنفيذي'],
+  ['programs', 'محمد بن سلمان الصفار', 'مدير إدارة البرامج والأثر التنموي'],
+  ['finance', 'سلطان بن عبيد العتيبي', 'المحاسب']
+];
+function* seedApprovers() {
+  const all = yield DB.all('staff');
+  for (let i = 0; i < APPROVERS.length; i++) {
+    const a = APPROVERS[i];
+    if (all.some(function (s) { return staffRoles(s).indexOf(a[0]) >= 0; })) continue;
+    yield DB.insert('staff', Object.assign(blankRow('staff'), { id: yield* newId('u'), name: a[1], title: a[2], roles: a[0], active: YES, created: now(), updated: now() }));
+  }
+}
+function* approverOf(role) { return (yield* staffList()).filter(function (s) { return staffRoles(s).indexOf(role) >= 0; })[0] || null; }
+
+// ———— core/29-pending.js ————
+/* مؤقت: دوال تكملها الأجزاء التالية (يمنع البناء تكرارها، فتُحذف من هنا حين تُبنى) */
+function* alertProjectManagers(prog, what) { return; }
+function* volunteerProjectView(r, prog) { return {}; }
+function publicRole(r) { return r ? { id: r.id, title: r.title } : null; }
+function* protectionStatus(nid) { return { ok: true, items: [] }; }
+function* assertProtection(r) { return; }
+function* afterAssignmentApproved(r, prog) { return; }
+function* creditedHoursByVolunteer() { return {}; }
+function* seedProtReqs() { return; }
+function scheduleText(s) { return ''; }
+function* seedTestData(wipe) { return {}; }
+
+// ———— core/90-router.js ————
+/* الموجّه: كل عملية وصلاحيتها. المحوّل يستدعي handle(p) لكل طلب، وcronTick() للمهام المجدولة. */
+
+// public: بلا دخول | مصفوفة صلاحيات: يلزم أحدها (والإدارة تملك الكل)
+const ROUTES = {
+  // ——— المتطوع (المرحلة الأولى) ———
+  config: [apiConfig, 'public'], lookupStart: [apiLookupStart, 'public'], lookupVerify: [apiLookupVerify, 'public'],
+  submit: [apiSubmit, 'public'], status: [apiStatus, 'public'], doc: [apiDoc, 'public'],
+  resubmit: [apiResubmit, 'public'], resendLinks: [apiResendLinks, 'public'],
+  employerView: [apiEmployerView, 'public'], employerSign: [apiEmployerSign, 'public'], resendEmployer: [apiResendEmployer, 'public'],
+  // ——— الإدارة (المرحلة الأولى) ———
+  adminLogin: [function* (p) { return { role: has(p.who, 'admin') ? 'admin' : 'uploader', me: { name: p.who.name, roles: p.who.roles, kind: p.who.kind } }; }, ['platform', 'pm', 'deputy', 'programs', 'exec', 'finance']],
+  platformLoad: [apiPlatformLoad, ['platform']], testWhatsapp: [apiTestWhatsapp, ['admin']], adminLoad: [apiAdminLoad, ['admin']],
+  regDetail: [apiRegDetail, ['admin', 'pm', 'deputy']], adminFile: [apiAdminFile, ['admin', 'pm', 'deputy']],
+  checkSupervisor: [apiCheckSupervisor, ['admin']], approve: [apiApprove, ['admin']], requestChanges: [apiRequestChanges, ['admin', 'pm', 'deputy']], reject: [apiReject, ['admin', 'pm']],
+  saveProgram: [apiSaveProgram, ['admin']], previewTemplate: [apiPreviewTemplate, ['admin', 'pm']], saveSupervisor: [apiSaveSupervisor, ['admin']],
+  removeSupervisor: [apiRemoveSupervisor, ['admin']], saveSettings: [apiSaveSettings, ['admin']],
+  adminVolunteers: [apiAdminVolunteers, ['admin', 'platform']], importVolunteers: [apiImportVolunteers, ['admin']], deleteVolunteer: [apiDeleteVolunteer, ['admin']],
+  // ——— الحسابات ———
+  otpStart: [apiOtpStart, 'public'], otpVerify: [apiOtpVerify, 'public'], magic: [apiMagic, 'public'],
+  logout: [apiLogout, 'public'], me: [apiMe, ['platform', 'pm', 'deputy', 'programs', 'exec', 'finance']],
+  staffList: [apiStaffList, ['admin']], saveStaff: [apiSaveStaff, ['admin']], peopleSearch: [apiPeopleSearch, ['admin', 'pm']],
+  // ——— بيئة الاختبار ———
+  simGet: [apiSimGet, 'public'], simSet: [apiSimSet, 'public'], simRun: [apiSimRun, 'public'], simOutbox: [apiSimOutbox, 'public'], simSeed: [apiSimSeed, 'public']
+};
+// تضيف الأجزاء التالية عملياتها هنا
+function route(name, fn, auth) { ROUTES[name] = [fn, auth]; }
+
+function* handle(p) {
+  yield* beginRequest();
+  const def = ROUTES[p && p.action];
+  if (!def) fail('عملية غير معروفة');
+  yield* migrate();
+  if (def[1] !== 'public') {
+    p.who = yield* whoAmI(p);
+    need(p.who, def[1]);
+  } else if (p.sess || p.admin) {
+    try { p.who = yield* whoAmI(p); } catch (e) { p.who = null; }
+  }
+  return Object.assign({ ok: true }, (yield* def[0](p)) || {});
+}
+// يحوّل الخطأ إلى رد للواجهة
+function errorReply(err) {
+  return { ok: false, error: err && err.user ? err.message : 'حدث خطأ في الخادم، حاول مرة أخرى', code: err && err.code ? err.code : undefined };
+}
+
+// ===================== المهام المجدولة =====================
+// كل مهمة: { name, every: 'tick' | 'daily', hour?, due(ctx) → مفتاح التشغيل أو '' , run(ctx) }
+// المفتاح يمنع تكرار التشغيل (يحفظ في KV باسم JOB_<name>).
+const JOBS = [];
+function job(def) { JOBS.push(def); }
+function* cronTick(only) {
+  yield* beginRequest();
+  yield* migrate();
+  const s = yield* settings();
+  const ctx = { ms: nowMs(), p: rParts(), date: today(), s: s };
+  const ran = [];
+  for (let i = 0; i < JOBS.length; i++) {
+    const j = JOBS[i];
+    if (only && j.name !== only) continue;
+    const key = j.due(ctx);
+    if (!key) continue;
+    const last = yield KV.get('JOB_' + j.name);
+    if (last === key && !only) continue;
+    try {
+      const r = yield* j.run(ctx);
+      yield KV.set('JOB_' + j.name, key);
+      ran.push({ job: j.name, key: key, result: r || '' });
+    } catch (e) {
+      yield Sys.log('job ' + j.name + ': ' + (e && e.stack ? e.stack : e));
+      ran.push({ job: j.name, key: key, error: String(e.message || e) });
+    }
+  }
+  return ran;
+}
+
+// ===================== محاكاة بيئة الاختبار =====================
+function testOnly() { if (!isTest()) fail('هذه العملية في بيئة الاختبار فقط'); }
+function* apiSimGet() {
+  testOnly();
+  return { env: ENV, now: now(), nowMs: nowMs(), sim: SIM || null, jobs: JOBS.map(function (j) { return { name: j.name, label: j.label || j.name }; }) };
+}
+function* apiSimSet(p) {
+  testOnly();
+  const real = yield Sys.realNow();
+  if (p.reset) { yield KV.set('SIM', ''); SIM = null; NOW_MS = real; return { now: now() }; }
+  let base = NOW_MS;
+  if (p.date) { base = toMs(p.date, p.time || '09:00'); if (isNaN(base)) fail('التاريخ غير صحيح'); }
+  if (p.addMinutes) base += Number(p.addMinutes) * 60000;
+  const o = { base: base, setAt: real, frozen: !!p.frozen };
+  yield KV.set('SIM', JSON.stringify(o));
+  SIM = o; NOW_MS = simNow(real);
+  return { now: now(), sim: o };
+}
+function* apiSimRun(p) {
+  testOnly();
+  // تشغيل المهام المجدولة الآن على الوقت المحاكى (all: كل المهام المستحقة | job: مهمة بعينها ولو شُغّلت قبل)
+  const ran = yield* cronTick(p.job || '');
+  return { now: now(), ran: ran };
+}
+function* apiSimOutbox(p) {
+  testOnly();
+  const list = (yield DB.all('outbox')).slice(-Math.min(200, Number(p.limit) || 60)).reverse();
+  return { messages: list };
+}
+function* apiSimSeed(p) {
+  testOnly();
+  return yield* seedTestData(!!p.wipe);
+}
+
+// ———— adapters/gas.js ————
+/* ===================== محوّل Google Apps Script =====================
+ * ينفّذ التأثيرات على: Google Sheets (الجداول) وDrive (الملفات) وخصائص السكربت (الإعدادات)
+ * وMailApp (البريد) وUrlFetchApp (الواتساب) وGoogle Docs (الميثاق) ومشغلات الوقت (المهام المجدولة).
+ *
+ * الدوال التي تشغّلها يدويا من محرر Apps Script:
+ *   setup()            التركيب لأول مرة (أو بعد التحديث): الأوراق والمجلدات والقالب الافتراضي والمشغل
+ *   setTestEnv()       تجعل هذا المشروع «بيئة اختبار» (شغّلها في نسخة الاختبار فقط) ثم seedTest()
+ *   seedTest()         بيانات تجريبية (بيئة الاختبار فقط)
+ *   backupNow()        نسخة احتياطية من الشيت مع أعداد السجلات
+ *   installTriggers()  مشغل كل ٥ دقائق للتنبيهات (يشغله setup تلقائيا)
+ *   exportForCloudflare()  النقل: يرسل الجداول والملفات إلى Cloudflare (انظر docs/MIGRATION.md)
+ */
+
+function doGet() {
+  return ContentService.createTextOutput(JSON.stringify({ ok: true, name: 'تطوع غراس', env: gasEnv() })).setMimeType(ContentService.MimeType.JSON);
+}
+function doPost(e) {
+  let out;
+  try {
+    const p = JSON.parse(e.postData.contents);
+    out = runSync(handle(p), GAS_EXEC);
+  } catch (err) {
+    if (!(err && err.user)) console.error(err && err.stack ? err.stack : err);
+    out = errorReply(err);
+  } finally { gasUnlockAll(); }
+  return ContentService.createTextOutput(JSON.stringify(out)).setMimeType(ContentService.MimeType.JSON);
+}
+function setup() {
+  runSync(setupData(), GAS_EXEC);
+  Object.keys(FOLDERS).forEach(function (k) { gasFolder(k); });
+  let tpl = '';
+  try { tpl = gasDefaultTemplate(); } catch (e) { Logger.log('تعذر إنشاء القالب الافتراضي: ' + e); }
+  const ss = SpreadsheetApp.getActive();
+  const sheet = ss.getSheetByName('Sheet1') || ss.getSheetByName('ورقة1');
+  if (sheet && ss.getSheets().length > 1 && sheet.getLastRow() === 0) ss.deleteSheet(sheet);
+  installTriggers();
+  Logger.log('تم التركيب (' + gasEnv() + '). المجلد الرئيسي: ' + gasRoot().getUrl());
+  if (tpl) Logger.log('القالب الافتراضي: ' + DriveApp.getFileById(tpl).getUrl());
+  Logger.log('رمز دخول اللوحة المبدئي: ' + CONFIG.ADMIN_CODE + ' (غيّره من الإعدادات بعد الدخول)');
+}
+function setTestEnv() {
+  PropertiesService.getScriptProperties().setProperty('ENV', 'test');
+  Logger.log('هذا المشروع الآن بيئة اختبار: المحاكاة مفعلة، والرسائل لا ترسل فعليا. شغّل seedTest للبيانات التجريبية.');
+}
+function seedTest() { Logger.log(JSON.stringify(runSync((function* () { yield* beginRequest(); return yield* seedTestData(false); })(), GAS_EXEC))); }
+function installTriggers() {
+  ScriptApp.getProjectTriggers().forEach(function (t) { if (t.getHandlerFunction() === 'cronTickGas') ScriptApp.deleteTrigger(t); });
+  ScriptApp.newTrigger('cronTickGas').timeBased().everyMinutes(5).create();
+}
+function cronTickGas() {
+  try { const r = runSync(cronTick(''), GAS_EXEC); if (r.length) console.log(JSON.stringify(r)); }
+  finally { gasUnlockAll(); }
+}
+function backupNow() { Logger.log(GAS_EXEC(fx('sys.backup', 'يدوي'))); }
+
+// ===================== التنفيذ =====================
+function gasEnv() { return PropertiesService.getScriptProperties().getProperty('ENV') === 'test' ? 'test' : 'prod'; }
+function gasProps() { return PropertiesService.getScriptProperties(); }
+let GAS_LOCK = 0;
+function gasUnlockAll() { if (GAS_LOCK > 0) { GAS_LOCK = 0; try { LockService.getScriptLock().releaseLock(); } catch (e) {} } }
+
+function GAS_EXEC(e) {
+  const a = e.a;
+  switch (e.fx) {
+    case 'db.all': return gasT(a[0]).rows.map(gasPlain);
+    case 'db.count': return gasT(a[0]).rows.length;
+    case 'db.get': { const t = gasT(a[0]); return gasPlain(t.byPk[a[1]] || null); }
+    case 'db.find': return gasT(a[0]).rows.filter(function (r) { return gasMatch(r, a[1]); }).map(gasPlain);
+    case 'db.one': return gasPlain(gasT(a[0]).rows.filter(function (r) { return gasMatch(r, a[1]); })[0] || null);
+    case 'db.insert': gasWrite(a[0], [a[1]], true); return true;
+    case 'db.update': gasWrite(a[0], [a[1]], false); return true;
+    case 'db.save': gasWrite(a[0], a[1], null); return true;
+    case 'db.remove': {
+      const t = gasT(a[0]), r = t.byPk[a[1]];
+      if (r) { t.sh.deleteRow(r._r); delete GAS_SNAP[a[0]]; }
+      return true;
+    }
+    case 'file.put': {
+      const parent = a[4] ? gasSub(gasFolder(a[0]), a[4]) : gasFolder(a[0]);
+      return parent.createFile(Utilities.newBlob(Utilities.base64Decode(a[3]), a[2], a[1])).getId();
+    }
+    case 'file.get': {
+      try { const f = DriveApp.getFileById(a[0]); if (f.isTrashed()) return null; const b = f.getBlob(); return { b64: Utilities.base64Encode(b.getBytes()), mime: b.getContentType(), name: f.getName() }; }
+      catch (x) { return null; }
+    }
+    case 'file.del': try { DriveApp.getFileById(a[0]).setTrashed(true); } catch (x) {} return true;
+    case 'file.url': try { return DriveApp.getFileById(a[0]).getUrl(); } catch (x) { return ''; }
+    case 'kv.get': return gasProps().getProperty(a[0]);
+    case 'kv.set': gasProps().setProperty(a[0], a[1]); return true;
+    case 'kv.all': return gasProps().getProperties();
+    case 'cache.get': return gasCacheGet(a[0]);
+    case 'cache.put': gasCachePut(a[0], a[1], a[2]); return true;
+    case 'cache.del': try { const c = CacheService.getScriptCache(); c.remove(a[0]); c.remove(a[0] + '_n'); } catch (x) {} return true;
+    case 'lock.on': if (GAS_LOCK++ === 0) LockService.getScriptLock().waitLock(30000); return true;
+    case 'lock.off': if (GAS_LOCK > 0 && --GAS_LOCK === 0) LockService.getScriptLock().releaseLock(); return true;
+    case 'net.fetch': {
+      const o = a[1] || {};
+      const res = UrlFetchApp.fetch(a[0], { method: o.method || 'get', contentType: o.contentType, headers: o.headers || {}, payload: o.payload, muteHttpExceptions: true });
+      return { status: res.getResponseCode(), text: res.getContentText() };
+    }
+    case 'mail.send': {
+      const m = a[0];
+      const opt = { to: m.to, subject: m.subject, htmlBody: m.html, name: m.name || CONFIG.SENDER_NAME };
+      if (m.attachments && m.attachments.length) opt.attachments = m.attachments.map(function (x) { return Utilities.newBlob(Utilities.base64Decode(x.b64), x.mime, x.name); });
+      MailApp.sendEmail(opt);
+      return true;
+    }
+    case 'docs.render': return gasRender(a[0]);
+    case 'docs.import': return gasImportWord(a[0], a[1]);
+    case 'docs.check': {
+      try { DocumentApp.openById(a[0]); } catch (x) { fail('ما قدرنا نفتح ملف Google Docs. تأكد أنه مشارك مع حساب ' + Session.getEffectiveUser().getEmail()); }
+      return { name: DriveApp.getFileById(a[0]).getName() };
+    }
+    case 'docs.text': return DocumentApp.openById(a[0]).getBody().getText().slice(0, 45000);
+    case 'docs.default': return gasDefaultTemplate();
+    case 'mirror.program': gasMirror(a[0], a[1]); return true;
+    case 'sys.log': console.log(a[0]); return true;
+    case 'sys.env': return gasEnv();
+    case 'sys.now': return Date.now();
+    case 'sys.backup': return gasBackup(a[0]);
+    case 'sys.uuid': return Utilities.getUuid();
+    case 'sys.sha256': return Utilities.base64Encode(Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, a[0], Utilities.Charset.UTF_8));
+  }
+  throw new Error('تأثير غير معروف: ' + e.fx);
+}
+
+// ——— الجداول على Sheets: نسخة في الذاكرة لكل تنفيذ، والكتابة صف بصف ———
+let GAS_SNAP = {};
+function gasT(key) {
+  if (GAS_SNAP[key]) return GAS_SNAP[key];
+  const def = TABLES[key];
+  if (!def) throw new Error('جدول غير معروف: ' + key);
+  const ss = SpreadsheetApp.getActive();
+  let sh = ss.getSheetByName(def.name);
+  if (!sh) {
+    sh = ss.insertSheet(def.name);
+    sh.setRightToLeft(true);
+    sh.getRange(1, 1, 1, def.cols.length).setValues([def.cols.map(function (c) { return c[1]; })]);
+    gasStyleHeader(sh, def.cols.length);
+    sh.getRange(1, 1, sh.getMaxRows(), def.cols.length).setNumberFormat('@');
+  }
+  // ربط الأعمدة بعناوينها؛ العمود الناقص يضاف في آخر الورقة
+  const lastCol = Math.max(1, sh.getLastColumn());
+  const head = sh.getRange(1, 1, 1, lastCol).getValues()[0].map(function (x) { return String(x).trim(); });
+  const idx = {};
+  def.cols.forEach(function (c, i) {
+    let j = head.indexOf(c[1]);
+    if (j < 0 && i < head.length && head[i] === '') j = i;
+    if (j < 0) {
+      j = head.length; head.push(c[1]);
+      sh.getRange(1, j + 1).setValue(c[1]);
+      gasStyleHeader(sh, j + 1);
+      sh.getRange(1, j + 1, sh.getMaxRows(), 1).setNumberFormat('@');
+    }
+    idx[c[0]] = j;
+  });
+  const width = head.length, last = sh.getLastRow();
+  const raw = last >= 2 ? sh.getRange(2, 1, last - 1, width).getValues() : [];
+  const pkCol = idx[def.pk];
+  const rows = [], byPk = {};
+  raw.forEach(function (r, i) {
+    const o = { _r: i + 2, _raw: r };
+    def.cols.forEach(function (c) { o[c[0]] = gasCell(r[idx[c[0]]]); });
+    if (o[def.pk] === '' && r[pkCol] === '') return;
+    rows.push(o); if (o[def.pk]) byPk[o[def.pk]] = o;
+  });
+  GAS_SNAP[key] = { sh: sh, idx: idx, width: width, rows: rows, byPk: byPk, def: def };
+  return GAS_SNAP[key];
+}
+function gasPlain(o) { if (!o) return null; const x = {}; for (const k in o) if (k !== '_r' && k !== '_raw') x[k] = o[k]; return x; }
+function gasMatch(r, w) { for (const k in w) if (String(r[k]) !== String(w[k])) return false; return true; }
+function gasCell(v) {
+  if (v instanceof Date) return Utilities.formatDate(v, TZ, v.getFullYear() < 1901 ? 'HH:mm' : 'yyyy-MM-dd');
+  return v == null ? '' : String(v);
+}
+function gasClip(v) { return v == null ? '' : String(v).slice(0, 49500); }
+// insert: true جديد فقط | false موجود فقط | null حسب الوجود
+function gasWrite(key, list, insert) {
+  if (!list.length) return;
+  const adds = [];
+  list.forEach(function (o) { gasWriteOne(key, o, insert, adds, 0); });
+  if (adds.length) {
+    const t = gasT(key);
+    const start = Math.max(2, t.sh.getLastRow() + 1);
+    t.sh.getRange(start, 1, adds.length, t.width).setNumberFormat('@').setValues(adds.map(function (r) { return r._raw; }));
+    adds.forEach(function (r, i) { r._r = start + i; });
+  }
+}
+function gasWriteOne(key, o, insert, adds, depth) {
+  const t = gasT(key), pk = t.def.pk;
+  const id = String(o[pk] == null ? '' : o[pk]);
+  if (!id) throw new Error('مفتاح فارغ في ' + key);
+  const cur = t.byPk[id];
+  if (insert === true && cur) throw new Error('مكرر في ' + key + ': ' + id);
+  if (insert === false && !cur) throw new Error('غير موجود في ' + key + ': ' + id);
+  if (cur && cur._r && gasCell(t.sh.getRange(cur._r, t.idx[pk] + 1).getValue()) !== id) {
+    // تحرك الصف (حذف صفوف من تنفيذ آخر): أعد القراءة وحاول مرة
+    if (depth) throw new Error('تغيرت البيانات أثناء الحفظ، حاول مرة أخرى');
+    delete GAS_SNAP[key];
+    return gasWriteOne(key, o, insert, adds, 1);
+  }
+  const raw = cur ? cur._raw.slice() : new Array(t.width).fill('');
+  while (raw.length < t.width) raw.push('');
+  t.def.cols.forEach(function (c) { if (c[0] in o) raw[t.idx[c[0]]] = gasClip(o[c[0]]); });
+  const row = { _raw: raw };
+  t.def.cols.forEach(function (c) { row[c[0]] = String(raw[t.idx[c[0]]] == null ? '' : raw[t.idx[c[0]]]); });
+  if (cur && cur._r) {
+    row._r = cur._r;
+    t.sh.getRange(cur._r, 1, 1, t.width).setNumberFormat('@').setValues([raw]);
+    t.rows[t.rows.indexOf(cur)] = row;
+  } else if (cur) { // أضيف في نفس الدفعة ولم يكتب بعد
+    cur._raw = raw; t.def.cols.forEach(function (c) { cur[c[0]] = row[c[0]]; }); return;
+  } else { adds.push(row); t.rows.push(row); }
+  t.byPk[id] = row;
+}
+function gasStyleHeader(sh, n) {
+  sh.getRange(1, 1, 1, n).setBackground('#1C437D').setFontColor('#FFFFFF').setFontWeight('bold');
+  sh.setFrozenRows(1);
+}
+
+// ——— الذاكرة المؤقتة (تقسيم القيم الكبيرة) ———
+function gasCachePut(key, s, ttl) {
+  try {
+    const c = CacheService.getScriptCache(), size = 90000, n = Math.ceil(s.length / size);
+    if (n <= 1) { c.put(key, s, Math.min(ttl, 21600)); c.remove(key + '_n'); return; }
+    if (n > 20) return;
+    const parts = {};
+    for (let i = 0; i < n; i++) parts[key + '_' + i] = s.slice(i * size, (i + 1) * size);
+    parts[key + '_n'] = String(n);
+    c.putAll(parts, Math.min(ttl, 21600)); c.remove(key);
+  } catch (e) { console.error(e); }
+}
+function gasCacheGet(key) {
+  try {
+    const c = CacheService.getScriptCache(), v = c.get(key);
+    if (v != null) return v;
+    const n = Number(c.get(key + '_n') || 0);
+    if (!n) return null;
+    const keys = []; for (let i = 0; i < n; i++) keys.push(key + '_' + i);
+    const got = c.getAll(keys); let s = '';
+    for (let i = 0; i < n; i++) { if (got[keys[i]] == null) return null; s += got[keys[i]]; }
+    return s;
+  } catch (e) { return null; }
+}
+
+// ——— المجلدات ———
+function gasRoot() {
+  const P = gasProps(), id = P.getProperty('ROOT_FOLDER');
+  if (id) { try { const f = DriveApp.getFolderById(id); if (!f.isTrashed()) return f; } catch (e) {} }
+  const f = DriveApp.createFolder(CONFIG.ROOT_FOLDER + (gasEnv() === 'test' ? ' (اختبار)' : ''));
+  P.setProperty('ROOT_FOLDER', f.getId());
+  return f;
+}
+function gasFolder(key) {
+  const P = gasProps(), pk = 'FOLDER_' + key, id = P.getProperty(pk);
+  if (id) { try { const f = DriveApp.getFolderById(id); if (!f.isTrashed()) return f; } catch (e) {} }
+  const f = gasRoot().createFolder(FOLDERS[key] || key);
+  P.setProperty(pk, f.getId());
+  return f;
+}
+function gasSub(parent, name) {
+  name = String(name || 'عام').replace(/[\/\\]/g, ' ').slice(0, 100);
+  const it = parent.getFoldersByName(name);
+  return it.hasNext() ? it.next() : parent.createFolder(name);
+}
+
+// ——— النسخ الاحتياطي: نسخة كاملة من ملف الشيت في مجلد «نسخ احتياطية» مع أعداد السجلات ———
+function gasBackup(label) {
+  const ss = SpreadsheetApp.getActive();
+  const counts = {};
+  Object.keys(TABLES).forEach(function (k) { const sh = ss.getSheetByName(TABLES[k].name); if (sh) counts[k] = Math.max(0, sh.getLastRow() - 1); });
+  const name = 'نسخة احتياطية - ' + Utilities.formatDate(new Date(), TZ, 'yyyy-MM-dd HH-mm') + ' - ' + label;
+  const copy = DriveApp.getFileById(ss.getId()).makeCopy(name, gasSub(gasRoot(), 'نسخ احتياطية'));
+  const rec = { at: Utilities.formatDate(new Date(), TZ, 'yyyy-MM-dd HH:mm'), label: label, id: copy.getId(), url: copy.getUrl(), counts: counts };
+  gasProps().setProperty('LAST_BACKUP', JSON.stringify(rec));
+  return JSON.stringify(rec);
+}
+
+// ——— الميثاق من قالب Google Docs ———
+function gasPh(k) {
+  return '\\{\\s*' + k.split('_').map(function (s) { return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'); }).join('[ _]') + '\\s*\\}';
+}
+function gasSafe(v) { return String(v == null ? '' : v).replace(/\$/g, '＄').replace(/\\/g, '／'); }
+function gasRender(job) {
+  const tplId = job.templateId || gasDefaultTemplate();
+  const tmp = DriveApp.getFileById(tplId).makeCopy('مؤقت - ' + (job.name || ''), gasFolder('tmp'));
+  try {
+    const doc = DocumentApp.openById(tmp.getId());
+    const parts = [doc.getBody(), doc.getHeader(), doc.getFooter()].filter(function (x) { return x; });
+    (job.append || []).forEach(function (ap) {
+      if (!parts.some(function (sec) { return sec.findText(gasPh(ap.key)); })) {
+        doc.getBody().appendParagraph(ap.text).setLeftToRight(false).setAlignment(DocumentApp.HorizontalAlignment.RIGHT);
+      }
+    });
+    parts.forEach(function (sec) {
+      Object.keys(job.images).forEach(function (k) {
+        const im = job.images[k];
+        let blob = null;
+        if (im[0]) { try { blob = DriveApp.getFileById(im[0]).getBlob(); } catch (x) {} }
+        gasPutImage(sec, k, blob, im[1], im[2]);
+      });
+      Object.keys(job.map).forEach(function (k) { sec.replaceText(gasPh(k), gasSafe(job.map[k])); });
+      sec.replaceText('\\{[^{}\\n]{1,40}\\}', '');
+    });
+    doc.saveAndClose();
+    return { b64: Utilities.base64Encode(tmp.getAs(MimeType.PDF).getBytes()), mime: 'application/pdf' };
+  } finally { tmp.setTrashed(true); }
+}
+function gasPutImage(sec, key, blob, maxW, maxH) {
+  const pat = gasPh(key);
+  let found = sec.findText(pat), guard = 0;
+  while (found && guard++ < 30) {
+    const t = found.getElement().asText();
+    const s = found.getStartOffset(), e = found.getEndOffsetInclusive();
+    const par = t.getParent(), ptype = par.getType();
+    const full = t.getText(), tail = full.substring(e + 1);
+    let attrs = null;
+    try { attrs = t.getAttributes(Math.max(0, s - 1)); } catch (x) {}
+    t.deleteText(s, full.length - 1);
+    if (blob && (ptype === DocumentApp.ElementType.PARAGRAPH || ptype === DocumentApp.ElementType.LIST_ITEM)) {
+      const i = par.getChildIndex(t);
+      const img = par.insertInlineImage(i + 1, blob);
+      const w = img.getWidth(), hh = img.getHeight(), k = Math.min(maxW / w, maxH / hh, 1.5);
+      img.setWidth(Math.round(w * k)).setHeight(Math.round(hh * k));
+      if (tail) { const nt = par.insertText(i + 2, tail); if (attrs) { try { nt.setAttributes(attrs); } catch (x) {} } }
+    } else if (tail) t.appendText(tail);
+    found = sec.findText(pat);
+  }
+}
+function gasImportWord(file, name) {
   const bytes = Utilities.base64Decode(String(file.b64).split(',').pop());
-  if (bytes.length > CONFIG.MAX_FILE_MB * 1048576) fail('ملف القالب كبير');
   const boundary = 'gheras' + Date.now();
-  const meta = JSON.stringify({ name: name, mimeType: MimeType.GOOGLE_DOCS, parents: [parent.getId()] });
+  const meta = JSON.stringify({ name: name, mimeType: MimeType.GOOGLE_DOCS, parents: [gasFolder('templates').getId()] });
   const head = Utilities.newBlob('--' + boundary + '\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n' + meta +
     '\r\n--' + boundary + '\r\nContent-Type: ' + (file.mime || 'application/vnd.openxmlformats-officedocument.wordprocessingml.document') + '\r\n\r\n').getBytes();
   const tail = Utilities.newBlob('\r\n--' + boundary + '--').getBytes();
@@ -886,23 +2208,8 @@ function convertToDoc(file, parent, name) {
   if (res.getResponseCode() >= 300) { console.error(res.getContentText()); fail('تعذر تحويل القالب. تأكد أنه ملف Word صالح (.docx)'); }
   return JSON.parse(res.getContentText()).id;
 }
-// نص القالب الافتراضي (يُعرض للمتطوع في البرامج التي ليس لها قالب خاص)
-function defaultText() {
-  const c = CacheService.getScriptCache(), k = 'default_text', v = c.get(k);
-  if (v) return v;
-  let t = '';
-  try { t = templateText(defaultTemplate()); } catch (e) { console.error(e); }
-  try { c.put(k, t, 3600); } catch (e) {}
-  return t;
-}
-function templateText(id) {
-  const d = DocumentApp.openById(id);
-  return d.getBody().getText().slice(0, 45000);
-}
-
-// القالب الافتراضي (ينشأ مرة واحدة، وتقدر تعدله من Drive)
-function defaultTemplate() {
-  const P = props(), id = P.getProperty('DEFAULT_TPL');
+function gasDefaultTemplate() {
+  const P = gasProps(), id = P.getProperty('DEFAULT_TPL');
   if (id) { try { if (!DriveApp.getFileById(id).isTrashed()) return id; } catch (e) {} }
   const doc = DocumentApp.create('قالب ميثاق التطوع (الافتراضي)');
   const b = doc.getBody();
@@ -915,7 +2222,6 @@ function defaultTemplate() {
     p.editAsText().setFontFamily('Arial').setFontSize(opt.size || 12).setForegroundColor(opt.color || '#14213A').setBold(!!opt.bold);
     return p;
   };
-  // ملاحظة: setText في Paragraph لا ترجع الفقرة، فكل خطوة في سطر مستقل
   const first = b.getParagraphs()[0];
   first.setText(CONFIG.ORG_NAME);
   first.setLeftToRight(false);
@@ -933,7 +2239,6 @@ function defaultTemplate() {
   ].forEach(function (t, i) { para(toAr(i + 1) + '. ' + t); });
   para('مكان التنفيذ: {المكان} — المدة: من {تاريخ_البداية} إلى {تاريخ_النهاية}', { after: 4 });
   para('رقم التسجيل: {رقم_التسجيل} — تاريخ التسجيل: {تاريخ_التسجيل}', { after: 18, color: '#6F6F6E', size: 10 });
-  // جدول التواقيع: الأعمدة من اليسار إلى اليمين (الجمعية، صاحب العمل، المتطوع) ليقرأ من اليمين
   const tbl = b.appendTable([
     ['اعتماد الجمعية', 'صاحب العمل (لغير السعوديين عند الطلب)', 'المتطوع'],
     ['{الختم} {توقيع_المشرف}', '{توقيع_صاحب_العمل}', '{توقيع_المتطوع}'],
@@ -955,63 +2260,16 @@ function defaultTemplate() {
   }
   doc.saveAndClose();
   const f = DriveApp.getFileById(doc.getId());
-  f.moveTo(folder('templates'));
+  f.moveTo(gasFolder('templates'));
   P.setProperty('DEFAULT_TPL', f.getId());
   return f.getId();
 }
 
-// ===================== الإيميلات =====================
-function mailVolunteerReceived(r, prog) {
-  const emp = r.status === STATUS.EMPLOYER;
-  const att = [];
-  const body = '<p>أهلا ' + h(firstName(r.name)) + '،</p><p>وصلنا تسجيلك في <strong>' + h(prog.name) + '</strong>، ورقم تسجيلك <strong dir="ltr">' + h(r.regId) + '</strong>.</p>' +
-    (emp
-      ? '<p><strong>باقي خطوة وحدة:</strong> أرسلنا رابط التوقيع لصاحب العمل على الواتساب. يفتحه ويقرأ الميثاق ويوقّع من جواله، وأول ما يوقّع يوصل طلبك للمشرف للاعتماد.</p>'
-      : '<p>تسجيلك الآن عند فريق الجمعية للمراجعة والاعتماد، وتوصلك الوثيقة المعتمدة على هذا البريد.</p>') +
-    '<p style="color:#6F6F6E;font-size:13px">احتفظ بهذا الإيميل؛ الرابط خاص بك ويفتح تسجيلك من أي جهاز.</p>';
-  mail(r.email, 'وصل تسجيلك في ' + prog.name + ' — تطوع غراس', emp ? 'خطوة أخيرة: توقيع صاحب العمل' : 'وصل تسجيلك',
-    body, { text: 'متابعة التسجيل', url: trackLink(r) }, att);
-}
-function mailVolunteerApproved(r, prog, pdf) {
-  mail(r.email, 'اعتُمد تسجيلك في ' + prog.name + ' — تطوع غراس', 'مبروك، اعتُمد تسجيلك',
-    '<p>أهلا ' + h(firstName(r.name)) + '،</p><p>اعتمدت الجمعية تسجيلك في <strong>' + h(prog.name) + '</strong>. أرفقنا لك ميثاق التطوع موقعا ومختوما من جميع الأطراف.</p>' +
-    (prog.startDate ? '<p>يبدأ البرنامج في ' + fmtDate(prog.startDate) + (prog.location ? ' — ' + h(prog.location) : '') + '.</p>' : '') +
-    '<p>نتطلع لأثرك معنا.</p>', { text: 'متابعة التسجيل', url: trackLink(r) }, [pdf]);
-}
-function mailAdmin(subject, title, html) {
-  const base = siteBase();
-  mail(alertEmail(), subject, title, html, base ? { text: 'فتح لوحة الإدارة', url: base + 'admin.html' } : null);
-}
-function notifyAdminError(subject, err) {
-  try { MailApp.sendEmail({ to: alertEmail(), subject: 'تنبيه: ' + subject, body: String(err && err.stack ? err.stack : err) }); } catch (e) {}
-}
-function regSummaryHtml(r) {
-  const row = function (k, v) { return v ? '<tr><td style="padding:4px 0;color:#6F6F6E;width:130px">' + k + '</td><td style="padding:4px 0">' + h(v) + '</td></tr>' : ''; };
-  return '<table style="width:100%;border-collapse:collapse;margin:0 0 12px">' + row('الاسم', r.name) + row('البرنامج', r.programName) +
-    row('رقم التسجيل', r.regId) + row('الجنسية', r.nationality) + row('الجوال', r.phone) + row('البريد', r.email) + row('الحالة', r.status) + '</table>';
-}
-function mail(to, subject, title, html, button, attachments) {
-  if (!to) return;
-  const base = siteBase();
-  const logo = base ? '<img src="' + h(base) + 'assets/logo.png" alt="غراس" width="110" style="display:block;margin:0 0 18px">' : '<div style="color:#27B5C1;margin-bottom:12px">' + CONFIG.ORG_NAME + '</div>';
-  const btn = button && button.url ? '<p style="margin:22px 0"><a href="' + h(button.url) + '" style="display:inline-block;background:#1C437D;color:#ffffff;text-decoration:none;padding:12px 26px;border-radius:999px;font-size:16px">' + h(button.text) + '</a></p>' : '';
-  const htmlBody = '<div dir="rtl" style="background:#EEF1F6;padding:24px 12px;font-family:Tahoma,Arial,sans-serif">' +
-    '<div style="max-width:560px;margin:0 auto;background:#ffffff;border-radius:18px;overflow:hidden">' +
-    '<div style="height:6px;background:#27B5C1;background:linear-gradient(90deg,#27B5C1,#6CBD53)"></div>' +
-    '<div style="padding:28px 28px 10px;color:#14213A;font-size:15px;line-height:1.9;text-align:right">' + logo +
-    '<h1 style="font-size:22px;font-weight:normal;color:#1C437D;margin:0 0 14px">' + h(title) + '</h1>' + html + btn + '</div>' +
-    '<div style="padding:16px 28px;background:#F4F6FA;color:#6F6F6E;font-size:12px;text-align:right">' + CONFIG.ORG_NAME +
-    ' — الرياض، السويدي الغربي — 0555432555 — www.Gheras.sa</div></div></div>';
-  const opt = { to: to, subject: subject, htmlBody: htmlBody, name: CONFIG.SENDER_NAME };
-  if (attachments && attachments.length) opt.attachments = attachments;
-  try { MailApp.sendEmail(opt); } catch (e) { console.error('تعذر الإرسال إلى ' + to + ': ' + e); }
-}
-
-// ===================== ورقة كل برنامج =====================
-function writeProgramSheet(r, prog) {
+// ——— ورقة لكل برنامج في الشيت (للاطلاع فقط) ———
+function gasMirror(r, prog) {
   if (!prog || !prog.id) return;
   try {
-    const ss = SpreadsheetApp.getActive(), P = props();
+    const ss = SpreadsheetApp.getActive(), P = gasProps();
     let sh = null;
     const sid = P.getProperty('PSHEET_' + prog.id);
     if (sid) sh = ss.getSheets().filter(function (s) { return String(s.getSheetId()) === sid; })[0] || null;
@@ -1021,286 +2279,28 @@ function writeProgramSheet(r, prog) {
       sh = ss.insertSheet(name);
       sh.setRightToLeft(true);
       sh.getRange(1, 1, 1, 8).setValues([['رقم التسجيل', 'تاريخ التسجيل', 'الحالة', 'الاسم', 'رقم الهوية', 'الجوال', 'البريد', 'الجنسية']]);
-      styleHeader(sh, 8);
+      gasStyleHeader(sh, 8);
       sh.getRange('A:Z').setNumberFormat('@');
       P.setProperty('PSHEET_' + prog.id, String(sh.getSheetId()));
     }
     const answers = J(r.answers, {});
-    let headers = sh.getRange(1, 1, 1, Math.max(8, sh.getLastColumn())).getValues()[0].map(String);
+    const headers = sh.getRange(1, 1, 1, Math.max(8, sh.getLastColumn())).getValues()[0].map(String);
     (prog.questions || []).forEach(function (q) {
       if (headers.indexOf(q.label) < 0) {
         headers.push(q.label);
         sh.getRange(1, headers.length).setValue(q.label);
-        styleHeader(sh, headers.length);
+        gasStyleHeader(sh, headers.length);
         sh.getRange(1, headers.length, sh.getMaxRows(), 1).setNumberFormat('@');
       }
     });
     const row = headers.map(function () { return ''; });
-    const base = [r.regId, r.created, r.status, r.name, r.nationalId, r.phone, r.email, r.nationality];
-    base.forEach(function (v, i) { row[i] = String(v || ''); });
+    [r.regId, r.created, r.status, r.name, r.nationalId, r.phone, r.email, r.nationality].forEach(function (v, i) { row[i] = String(v || ''); });
     (prog.questions || []).forEach(function (q) {
       const v = answers[q.id];
       row[headers.indexOf(q.label)] = Array.isArray(v) ? v.join('، ') : String(v == null ? '' : v);
     });
     const ids = sh.getLastRow() > 1 ? sh.getRange(2, 1, sh.getLastRow() - 1, 1).getValues().map(function (x) { return String(x[0]); }) : [];
     const at = ids.indexOf(r.regId);
-    const rowNum = at >= 0 ? at + 2 : sh.getLastRow() + 1;
-    sh.getRange(rowNum, 1, 1, row.length).setNumberFormat('@').setValues([row]);
+    sh.getRange(at >= 0 ? at + 2 : sh.getLastRow() + 1, 1, 1, row.length).setNumberFormat('@').setValues([row]);
   } catch (e) { console.error(e); }
 }
-
-// ===================== أدوات البيانات =====================
-function table(key) {
-  const def = SHEETS[key];
-  const ss = SpreadsheetApp.getActive();
-  let sh = ss.getSheetByName(def.name);
-  if (!sh) {
-    sh = ss.insertSheet(def.name);
-    sh.setRightToLeft(true);
-    sh.getRange(1, 1, 1, def.cols.length).setValues([def.cols.map(function (c) { return c[1]; })]);
-    styleHeader(sh, def.cols.length);
-    sh.getRange(1, 1, sh.getMaxRows(), def.cols.length).setNumberFormat('@');
-  }
-  const n = def.cols.length;
-  if (sh.getLastColumn() < n) { // أعمدة جديدة أضيفت بعد التركيب
-    sh.getRange(1, 1, 1, n).setValues([def.cols.map(function (c) { return c[1]; })]);
-    styleHeader(sh, n);
-    sh.getRange(1, 1, sh.getMaxRows(), n).setNumberFormat('@');
-  }
-  return {
-    all: function () {
-      const last = sh.getLastRow();
-      if (last < 2) return [];
-      return sh.getRange(2, 1, last - 1, n).getValues().map(function (r, i) {
-        const o = { _row: i + 2 };
-        def.cols.forEach(function (c, j) { o[c[0]] = cell(r[j]); });
-        return o;
-      }).filter(function (o) { return o[def.cols[0][0]]; });
-    },
-    find: function (k, v) { return this.all().filter(function (o) { return o[k] === String(v); })[0] || null; },
-    add: function (o) {
-      const r = sh.getLastRow() + 1;
-      sh.getRange(r, 1, 1, n).setNumberFormat('@').setValues([def.cols.map(function (c) { return clip(o[c[0]]); })]);
-      o._row = r; return o;
-    },
-    put: function (o) { sh.getRange(o._row, 1, 1, n).setValues([def.cols.map(function (c) { return clip(o[c[0]]); })]); },
-    del: function (o) { sh.deleteRow(o._row); },
-    // تحديث صفوف موجودة وإضافة صفوف جديدة بكتابة واحدة
-    bulk: function (changed, added) {
-      const toRow = function (o) { return def.cols.map(function (c) { return clip(o[c[0]]); }); };
-      const last = sh.getLastRow();
-      if (changed.length && last >= 2) {
-        const block = sh.getRange(2, 1, last - 1, n).getValues();
-        changed.forEach(function (o) { block[o._row - 2] = toRow(o); });
-        sh.getRange(2, 1, last - 1, n).setNumberFormat('@').setValues(block);
-      }
-      if (added.length) sh.getRange(Math.max(2, last + 1), 1, added.length, n).setNumberFormat('@').setValues(added.map(toRow));
-    }
-  };
-}
-function cell(v) {
-  if (v instanceof Date) return Utilities.formatDate(v, CONFIG.TZ, v.getFullYear() < 1901 ? 'HH:mm' : 'yyyy-MM-dd');
-  return v == null ? '' : String(v);
-}
-function clip(v) { return v == null ? '' : String(v).slice(0, 49500); }
-function styleHeader(sh, n) {
-  sh.getRange(1, 1, 1, n).setBackground('#1C437D').setFontColor('#FFFFFF').setFontWeight('bold');
-  sh.setFrozenRows(1);
-}
-function props() { return PropertiesService.getScriptProperties(); }
-function rootFolder() {
-  const P = props(), id = P.getProperty('ROOT_FOLDER');
-  if (id) { try { const f = DriveApp.getFolderById(id); if (!f.isTrashed()) return f; } catch (e) {} }
-  const f = DriveApp.createFolder(CONFIG.ROOT_FOLDER);
-  P.setProperty('ROOT_FOLDER', f.getId());
-  return f;
-}
-function folder(key) {
-  const P = props(), pk = 'FOLDER_' + key, id = P.getProperty(pk);
-  if (id) { try { const f = DriveApp.getFolderById(id); if (!f.isTrashed()) return f; } catch (e) {} }
-  const f = rootFolder().createFolder(FOLDERS[key]);
-  P.setProperty(pk, f.getId());
-  return f;
-}
-function subFolder(parent, name) {
-  name = String(name || 'عام').replace(/[\/\\]/g, ' ').slice(0, 100);
-  const it = parent.getFoldersByName(name);
-  return it.hasNext() ? it.next() : parent.createFolder(name);
-}
-function allPrograms() { return table('programs').all().map(programFromRow); }
-function getProgram(id) { const o = table('programs').find('id', id); return o ? programFromRow(o) : null; }
-function programFromRow(o) {
-  return {
-    id: o.id, order: Number(o.order) || 0, state: o.state || 'مغلق', kind: o.kind || 'program', name: o.name, desc: o.desc,
-    location: o.location, startDate: o.startDate, endDate: o.endDate,
-    days: o.days ? o.days.split('،').map(function (s) { return s.trim(); }).filter(function (s) { return s; }) : [],
-    timeFrom: o.timeFrom, timeTo: o.timeTo, hours: o.hours, seats: o.seats, gender: o.gender || 'الكل',
-    employerSig: o.employerSig === YES, extras: J(o.extras, []), questions: J(o.questions, []),
-    templateId: o.templateId, templateName: o.templateName, charterText: o.charterText, image: o.image, platform: J(o.platform, {})
-  };
-}
-function publicProgram(p, regs) {
-  const used = regs.filter(function (r) { return r.programId === p.id && r.status !== STATUS.REJECTED; }).length;
-  const o = Object.assign({}, p);
-  delete o.templateId;
-  o.used = used;
-  o.seatsLeft = p.seats ? Math.max(0, Number(p.seats) - used) : null;
-  return o;
-}
-function lightReg(r) {
-  return { regId: r.regId, created: r.created, status: r.status, programId: r.programId, programName: r.programName, name: r.name,
-    nationalId: r.nationalId, phone: r.phone, nationality: r.nationality, saudi: r.nationality === 'سعودي',
-    employerRequired: r.employerRequired === YES, hasEmployer: !!(r.employerId || r.employerSigId), updated: r.updated };
-}
-function regByToken(t) {
-  t = String(t || '');
-  if (!/^[a-f0-9]{32,}$/.test(t)) fail('الرابط غير صحيح');
-  const r = table('regs').find('token', t);
-  if (!r) fail('الرابط غير صحيح أو منتهي');
-  return r;
-}
-function regById(id) { const r = table('regs').find('regId', id); if (!r) fail('التسجيل غير موجود'); return r; }
-function activeSupervisors() { return table('supervisors').all().filter(function (s) { return s.active !== NO; }); }
-function checkSupervisor(id, code) {
-  throttle('sup');
-  const s = table('supervisors').find('id', id);
-  if (!s || s.active === NO || !code || s.codeHash !== hash('sup|' + s.id + '|' + code)) { failed('sup'); fail('رمز الاعتماد غير صحيح'); }
-  if (!s.signatureId) fail('لم يُرفع توقيع هذا المشرف، ارفعه من صفحة المشرفين');
-  return s;
-}
-function checkAdmin(code) {
-  throttle('admin');
-  if (!code || hash(String(code)) !== props().getProperty('ADMIN_HASH')) { failed('admin'); fail('رمز الدخول غير صحيح'); }
-}
-function checkRole(code) {
-  throttle('admin');
-  const hc = code ? hash(String(code)) : '', P = props();
-  if (hc && hc === P.getProperty('ADMIN_HASH')) return 'admin';
-  if (hc && P.getProperty('UPLOADER_HASH') && hc === P.getProperty('UPLOADER_HASH')) return 'uploader';
-  failed('admin'); fail('رمز الدخول غير صحيح');
-}
-// حماية من التخمين: أكثر من ١٥ محاولة خاطئة خلال ١٠ دقائق توقف الدخول مؤقتا
-function throttle(k) { const n = Number(CacheService.getScriptCache().get('fail_' + k) || 0); if (n >= 15) fail('محاولات كثيرة خاطئة، حاول بعد ١٠ دقائق'); }
-function failed(k) { const c = CacheService.getScriptCache(), n = Number(c.get('fail_' + k) || 0) + 1; c.put('fail_' + k, String(n), 600); Utilities.sleep(600); }
-
-function cleanPerson(x) {
-  x = x || {};
-  const p = {};
-  PERSON_FIELDS.forEach(function (f) { p[f[0]] = str(x[f[0]], 150); });
-  p.nationalityName = str(x.nationalityName, 60);
-  p.nationalId = digits(p.nationalId); p.phone = digits(p.phone);
-  p.email = p.email.toLowerCase();
-  if (!/^[12]\d{9}$/.test(p.nationalId)) fail('رقم الهوية أو الإقامة غير صحيح');
-  if (!/^05\d{8}$/.test(p.phone)) fail('رقم الجوال غير صحيح');
-  if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(p.email)) fail('البريد الإلكتروني غير صحيح');
-  if (p.name.split(/\s+/).filter(function (s) { return s; }).length < 3) fail('اكتب الاسم كاملا');
-  if (['سعودي', 'غير سعودي'].indexOf(p.nationality) < 0) fail('اختر الجنسية');
-  if (p.nationality === 'سعودي' && p.nationalId[0] !== '1') fail('رقم الهوية الوطنية يبدأ بـ ١');
-  if (p.nationality === 'غير سعودي' && p.nationalId[0] !== '2') fail('رقم الإقامة يبدأ بـ ٢');
-  if (['ذكر', 'أنثى'].indexOf(p.gender) < 0) fail('اختر الجنس');
-  if (p.nationality === 'سعودي') p.nationalityName = '';
-  return p;
-}
-function cleanQuestions(list) {
-  const types = ['text', 'long', 'number', 'choice', 'multi', 'yesno', 'date', 'file'];
-  return (list || []).filter(function (q) { return q && q.label; }).slice(0, 40).map(function (q) {
-    return { id: /^[\w-]{1,30}$/.test(q.id || '') ? q.id : 'q' + Utilities.getUuid().slice(0, 6), label: str(q.label, 200),
-      type: types.indexOf(q.type) >= 0 ? q.type : 'text', required: !!q.required,
-      options: (q.options || []).map(function (o) { return str(o, 120); }).filter(function (o) { return o; }).slice(0, 40) };
-  });
-}
-function cleanAnswers(prog, a) {
-  a = a || {};
-  const out = {};
-  (prog.questions || []).forEach(function (q) {
-    let v = a[q.id];
-    if (q.type === 'multi') v = (Array.isArray(v) ? v : []).map(function (x) { return str(x, 120); }).filter(function (x) { return q.options.indexOf(x) >= 0; });
-    else v = str(v, 3000);
-    if (q.id === 'q_hours' && v) { const n = Number(digits(v)); if (!(n >= 1 && n <= 8)) fail('عدد الساعات في يوم التطوع من ١ إلى ٨'); v = String(n); }
-    out[q.id] = v;
-  });
-  return out;
-}
-function answersText(prog, a) {
-  return (prog.questions || []).map(function (q) {
-    const v = a[q.id]; const t = Array.isArray(v) ? v.join('، ') : (v || '—');
-    return q.label + ': ' + t;
-  }).join('\n');
-}
-function saveQuestionFiles(prog, r, files, prev) {
-  const out = Object.assign({}, prev || {});
-  (prog.questions || []).filter(function (q) { return q.type === 'file'; }).forEach(function (q) {
-    const f = files && files[q.id];
-    if (f && f.b64) {
-      if (out[q.id]) trash(out[q.id]);
-      out[q.id] = saveUpload(f, subFolder(folder('attachments'), prog.name), q.label + ' - ' + r.name + ' - ' + r.regId).getId();
-    }
-  });
-  return out;
-}
-function saveUpload(f, parent, name) {
-  if (!f || !f.b64) fail('الملف مفقود');
-  const mime = /^(image\/(jpeg|png|webp)|application\/pdf)$/.test(f.mime) ? f.mime : '';
-  if (!mime) fail('نوع الملف غير مدعوم، ارفع صورة أو PDF');
-  const bytes = Utilities.base64Decode(String(f.b64).split(',').pop());
-  if (bytes.length > CONFIG.MAX_FILE_MB * 1048576) fail('حجم الملف أكبر من ' + toAr(CONFIG.MAX_FILE_MB) + ' م.ب');
-  const ext = mime === 'application/pdf' ? '.pdf' : mime === 'image/png' ? '.png' : '.jpg';
-  return parent.createFile(Utilities.newBlob(bytes, mime, name + ext));
-}
-function upsertVolunteer(p, verified) {
-  const t = table('volunteers'), o = t.find('nationalId', p.nationalId);
-  if (o && o.phone && o.phone !== p.phone && !verified) return; // لا نغير بيانات شخص آخر بنفس الهوية دون تحقق
-  const row = o || { created: now(), source: 'تسجيل' };
-  Object.assign(row, p, { updated: now() });
-  if (o) t.put(row); else t.add(row);
-}
-function nextRegId() {
-  const P = props(), n = Number(P.getProperty('SEQ') || 1000) + 1;
-  P.setProperty('SEQ', String(n));
-  return 'GV-' + n;
-}
-function newToken() { return (Utilities.getUuid() + Utilities.getUuid()).replace(/-/g, ''); }
-function fileOut(file, name) {
-  const b = file.getBlob();
-  return { b64: Utilities.base64Encode(b.getBytes()), mime: b.getContentType(), name: name || file.getName() };
-}
-function blobOf(id) { try { return DriveApp.getFileById(id).getBlob(); } catch (e) { return null; } }
-function dataUrl(id) { const b = blobOf(id); return b ? 'data:' + b.getContentType() + ';base64,' + Utilities.base64Encode(b.getBytes()) : ''; }
-function trash(id) { try { DriveApp.getFileById(id).setTrashed(true); } catch (e) {} }
-function alertEmail() { return props().getProperty('ALERT_EMAIL') || CONFIG.ALERT_EMAIL; }
-function rememberSite(u) { u = String(u || ''); if (!CONFIG.SITE_URL && /^https:\/\/[^\s"'<>]+$/.test(u)) props().setProperty('SITE_URL', u); }
-function siteBase() { const u = CONFIG.SITE_URL || props().getProperty('SITE_URL') || ''; return u ? u.replace(/[?#].*$/, '').replace(/[^\/]*$/, '') : ''; }
-function trackLink(r) { const b = siteBase(); return (b || '') + 'index.html#t=' + r.token; }
-
-// ===================== أدوات عامة =====================
-function fail(msg) { const e = new Error(msg); e.user = true; throw e; }
-function J(s, d) { try { const v = JSON.parse(s); return v == null ? d : v; } catch (e) { return d; } }
-function str(v, n) { return String(v == null ? '' : v).replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g, '').trim().slice(0, n || 500); }
-function digits(v) {
-  return String(v == null ? '' : v).replace(/[٠-٩]/g, function (d) { return '٠١٢٣٤٥٦٧٨٩'.indexOf(d); })
-    .replace(/[۰-۹]/g, function (d) { return '۰۱۲۳۴۵۶۷۸۹'.indexOf(d); }).replace(/\D/g, '');
-}
-function h(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
-function hash(s) { const salt = props().getProperty('SALT') || ''; return Utilities.base64Encode(Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, salt + '|' + s, Utilities.Charset.UTF_8)); }
-function now() { return Utilities.formatDate(new Date(), CONFIG.TZ, 'yyyy-MM-dd HH:mm'); }
-function toAr(v) { return String(v == null ? '' : v).replace(/\d/g, function (d) { return '٠١٢٣٤٥٦٧٨٩'[d]; }); }
-function pad2(n) { return ('0' + n).slice(-2); }
-function fmtDate(v) {
-  if (!v) return '';
-  let d = v;
-  if (!(v instanceof Date)) {
-    const m = String(v).match(/^(\d{4})-(\d{2})-(\d{2})/);
-    if (!m) return String(v);
-    return toAr(m[3] + '/' + m[2] + '/' + m[1]);
-  }
-  return toAr(Utilities.formatDate(d, CONFIG.TZ, 'dd/MM/yyyy'));
-}
-function fmtTime(v) {
-  if (!v) return '';
-  const p = String(v).split(':'), hh = Number(p[0]), mm = Number(p[1] || 0);
-  if (isNaN(hh)) return String(v);
-  return toAr(((hh + 11) % 12 + 1) + ':' + pad2(mm)) + (hh < 12 ? ' ص' : ' م');
-}
-function programTime(p) { return p.timeFrom && p.timeTo ? 'من ' + fmtTime(p.timeFrom) + ' إلى ' + fmtTime(p.timeTo) : ''; }
-function nationalityText(p) { return p.nationality === 'سعودي' ? 'سعودي' : (p.nationalityName || 'غير سعودي'); }
-function firstName(n) { return String(n || '').split(/\s+/)[0] || ''; }
