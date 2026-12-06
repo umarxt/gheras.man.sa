@@ -17,7 +17,8 @@
     loading(mine ? "مشاريعي" : "المشاريع");
     try { LIST = await A.call("projects"); } catch (e) { K.toast(e.message); return; }
     LIST.pendingTasks = [];
-    if (A.isAdmin()) { try { LIST.pendingTasks = (await A.call("tasks")).tasks; } catch (e) {} }
+    LIST.pendingAdj = [];
+    if (A.isAdmin()) { try { LIST.pendingTasks = (await A.call("tasks")).tasks; LIST.pendingAdj = (await A.call("adjList")).adjustments; } catch (e) {} }
     drawList(mine);
   }
   function drawList(mine) {
@@ -28,12 +29,15 @@
     $("#view").innerHTML = `<div class="wrap step">${A.hero(A.isAdmin() ? "لوحة الإدارة" : "البوابة", mine ? "مشاريعي" : "المشاريع", lead, n(PS.SUBMITTED) || null)}
       <div class="stat-row" role="group" aria-label="تصفية حسب الحالة">${stats.map(([s, t, c]) => `<button class="stat" type="button" data-pf="${esc(s)}" aria-pressed="${PF === s}" style="--c:${c}"><b>${toAr(n(s))}</b><span>${t}</span></button>`).join("")}</div>
       ${(LIST.pendingTasks || []).length ? `<div class="card"><h2 class="card-title">مهام طارئة بانتظار اعتمادك</h2><div class="task-list">${LIST.pendingTasks.map((t) => taskRow(t, true, (all.find((p) => p.id === t.projectId) || {}).name)).join("")}</div></div>` : ""}
+      ${(LIST.pendingAdj || []).length ? `<div class="card"><h2 class="card-title">إضافات على المسير بانتظار اعتمادك</h2><div class="task-list">${LIST.pendingAdj.map((a) => adjRow(a, true, (all.find((p) => p.id === a.projectId) || {}).name)).join("")}</div></div>` : ""}
       ${LIST.canCreate ? `<div class="pj-actions"><button class="btn btn-primary btn-icon" type="button" id="pjNew">${ic.plus}مشروع جديد</button></div>` : ""}
       <div class="pj-list">${list.map(card).join("") || `<p class="empty">${all.length ? "لا نتائج مطابقة" : mine ? "لا توجد مشاريع بعد. ابدأ بمشروع جديد، أو انتظر تعيينك من الإدارة." : "لا توجد مشاريع بعد"}</p>`}</div></div>`;
     $(".stat-row").onclick = (e) => { const b = e.target.closest("[data-pf]"); if (!b) return; PF = b.dataset.pf; drawList(mine); };
     $("#view").onclick = (e) => {
       const td = e.target.closest("[data-task]");
       if (td) { decideTask(td.dataset.task, td.dataset.d, td, () => viewProjects()); return; }
+      const ad = e.target.closest("[data-adj]");
+      if (ad) { decideAdj(ad.dataset.adj, ad.dataset.d, ad, () => viewProjects()); return; }
       const b = e.target.closest("[data-pj]"); if (b) openProject(b.dataset.pj);
     };
     if ($("#pjNew")) $("#pjNew").onclick = () => A.editProject(null, { gherasPrograms: LIST.gherasPrograms, back: () => A.go("projects") });
@@ -60,7 +64,9 @@
     loading("المشروع");
     try { G = await A.call("projectGet", { id }); } catch (e) { K.toast(e.message); A.go("projects"); return; }
     G.tasks = [];
+    G.adjs = [];
     if ((G.can.staff || G.can.admin) && G.project.projStatus === PS.APPROVED) { try { G.tasks = (await A.call("tasks", { projectId: id })).tasks; } catch (e) {} }
+    if ((G.can.staff || G.can.admin) && [PS.APPROVED, PS.CLOSED].includes(G.project.projStatus)) { try { G.adjs = (await A.call("adjList", { projectId: id })).adjustments; } catch (e) {} }
     drawProject();
     window.scrollTo(0, 0);
   }
@@ -111,6 +117,9 @@
       ${(c.staff || c.admin) && st === PS.APPROVED ? `<div class="card"><h2 class="card-title">المهام الطارئة</h2><p class="hint" style="margin:-10px 0 12px">مهمة خارج ساعات الأيام: تضاف قبل موعدها ولو في نفس اليوم، بمبرر، وتعتمدها الإدارة قبل أن تُحتسب.</p>
         ${c.staff ? `<div class="pj-actions"><button class="btn btn-line btn-icon" type="button" data-act="task">${ic.plus}طلب مهمة طارئة</button></div>` : ""}
         <div class="task-list">${(G.tasks || []).map((t) => taskRow(t, c.admin && t.status === TS.PENDING)).join("") || '<p class="empty">لا توجد مهام طارئة</p>'}</div></div>` : ""}
+      ${(c.staff || c.admin) && [PS.APPROVED, PS.CLOSED].includes(st) ? `<div class="card" id="adjCard"><h2 class="card-title">الإضافات على المسير</h2><p class="hint" style="margin:-10px 0 12px">مكافأة أو ساعات إضافية أو خصم لمتطوع، بمبرر. تعتمدها الإدارة، ثم تختار: نُعلم المتطوع، أو تُعلمه بنفسك.</p>
+        ${c.staff ? `<div class="pj-actions"><button class="btn btn-line btn-icon" type="button" data-act="adj">${ic.plus}طلب إضافة</button><span class="grow"></span><button class="btn btn-ghost btn-sm" type="button" data-act="payroll">مسير المشروع</button></div>` : ""}
+        <div class="task-list">${(G.adjs || []).map((a) => adjRow(a, c.admin && a.status === TS.PENDING)).join("") || '<p class="empty">لا توجد إضافات</p>'}</div></div>` : ""}
     </div>`;
     $("#view").onclick = onProjectClick;
     if ($("#attSheet")) loadSheet(SHEET_DATE);
@@ -180,6 +189,46 @@
     const go = async (note) => { b.disabled = true; try { await A.call("taskDecide", { id, decision: d, note: note || "" }); K.toast(d === "approve" ? "اعتُمدت المهمة ووصل مدير المشروع تنبيه" : "رُفضت المهمة", 4000); done(); } catch (x) { K.toast(x.message, 5000); b.disabled = false; } };
     if (d === "reject") noteBox("رفض المهمة الطارئة", "سبب الرفض", go); else go("");
   }
+  // ——— الإضافات على المسير ———
+  function adjRow(a, decide, projName) {
+    const cls = a.status === TS.APPROVED ? "ok" : a.status === TS.REJECTED ? "bad" : "wait";
+    const choose = !decide && a.status === TS.APPROVED && !a.notify && G && G.can && G.can.staff;
+    return `<div class="task-row"><div><strong>${esc(a.text)}</strong> <small style="display:inline">— ${esc(a.name || "")}${projName ? " — " + esc(projName) : ""}</small>
+      <small>المبرر: ${esc(a.reason || "")}</small><small>طلبها ${esc(a.requestedBy || "")} ${A.fmtDT(a.requestedAt)}${a.decidedBy ? ` — ${esc(a.status)} من ${esc(a.decidedBy)}` : ""}${a.note ? `: ${esc(a.note)}` : ""}${a.status === TS.APPROVED ? ` — دورة ${esc(a.cycleId)}` : ""}${a.notify ? ` — ${esc(a.notify)}` : ""}</small></div>
+      <div class="task-end"><span class="st-chip ${cls}">${esc(a.status)}</span>${decide ? `<button class="btn btn-ok btn-sm" type="button" data-adj="${esc(a.id)}" data-d="approve">اعتماد</button><button class="btn btn-ghost btn-sm" type="button" data-adj="${esc(a.id)}" data-d="reject">رفض</button>` : ""}
+      ${choose ? `<button class="btn btn-primary btn-sm" type="button" data-adjn="${esc(a.id)}" data-c="volunteer">إعلام المتطوع</button><button class="btn btn-ghost btn-sm" type="button" data-adjn="${esc(a.id)}" data-c="self">سأعلمه بنفسي</button>` : ""}</div></div>`;
+  }
+  function decideAdj(id, d, b, done) {
+    const go = async (note) => { b.disabled = true; try { await A.call("adjDecide", { id, decision: d, note: note || "" }); K.toast(d === "approve" ? "اعتُمدت الإضافة ووصل مدير المشروع واتساب للإعلام" : "رُفضت الإضافة", 4000); done(); } catch (x) { K.toast(x.message, 5000); b.disabled = false; } };
+    if (d === "reject") noteBox("رفض الإضافة", "سبب الرفض", go); else go("");
+  }
+  const ADJ_T = [["bonus", "مكافأة (ريال)"], ["hours", "ساعات إضافية"], ["deduct", "خصم (ريال)"]];
+  function adjForm() {
+    const ok = (G.regs || []).filter((r) => r.status === "معتمد" || r.status === "منتهي");
+    if (!ok.length) { K.toast("لا يوجد متطوعون معتمدون في المشروع بعد"); return; }
+    A.modal("طلب إضافة على المسير", `<div class="grid">
+      <div class="grid grid-2">${A.fld("adType", "النوع", `<select class="select" id="adType">${ADJ_T.map(([k, t]) => `<option value="${k}">${t}</option>`).join("")}</select>`)}${A.fld("adValue", "القيمة", '<input class="input" id="adValue" inputmode="decimal" dir="ltr" placeholder="100">')}</div>
+      ${A.fld("adReason", "المبرر", '<textarea class="textarea" id="adReason" placeholder="مثال: تميز في إدارة المجموعة طوال الأسبوع"></textarea>')}
+      <div class="field"><span class="field-label">المتطوعون</span><div class="chk-grid">${ok.map((r) => `<label class="agree"><input type="checkbox" value="${esc(r.regId)}" data-adreg><span class="box" aria-hidden="true">${ic.tick}</span><span>${esc(r.name)}<small style="display:block;color:var(--muted)">${esc(r.roleTitle || "")}</small></span></label>`).join("")}</div></div>
+      <p class="hint">الساعات الإضافية تبقى ضمن سقف غراس الشهري، والإضافة تدخل مسير الدورة التي تُعتمد فيها.</p>
+    </div>`, `<button class="btn btn-ghost" type="button" data-close>إلغاء</button><span class="grow"></span><button class="btn btn-primary" type="button" id="adGo">أرسل للاعتماد</button>`);
+    $("#modalBody").onchange = (e) => { const l = e.target.closest(".agree"); if (l) l.classList.toggle("checked", e.target.checked); };
+    $("#adGo").onclick = async (e) => {
+      const adj = { type: $("#adType").value, value: T.toEn($("#adValue").value), reason: $("#adReason").value.trim(), regIds: $$("[data-adreg]:checked").map((x) => x.value) };
+      if (!(Number(adj.value) > 0)) { K.toast("اكتب القيمة"); return; }
+      if (!adj.reason) { K.toast("اكتب المبرر"); return; }
+      if (!adj.regIds.length) { K.toast("اختر المتطوعين"); return; }
+      e.target.disabled = true;
+      try { await A.call("adjRequest", { projectId: G.project.id, adj }); A.closeModal(); K.toast("أُرسلت الإضافة للإدارة للاعتماد", 4000); openProject(G.project.id); }
+      catch (x) { K.toast(x.message, 5000); e.target.disabled = false; }
+    };
+  }
+  async function adjNotify(id, choice, b, done) {
+    b.disabled = true;
+    try { const r = await A.call("adjNotify", { id, choice }); K.toast(r.already ? "اخترت من قبل: " + r.notify : r.notify === "أُعلم المتطوع" ? "أرسلنا للمتطوع " + r.name : "تمام، ستُعلمه بنفسك", 4000); if (done) done(r); }
+    catch (x) { K.toast(x.message, 5000); b.disabled = false; }
+  }
+  A.adjNotify = adjNotify;
   function taskForm() {
     const ok = (G.regs || []).filter((r) => r.status === "معتمد");
     if (!ok.length) { K.toast("لا يوجد متطوعون معتمدون في المشروع بعد"); return; }
@@ -206,6 +255,10 @@
     if (rr && A.open.reg) { A.open.reg(rr.dataset.reg, G); return; }
     const td = e.target.closest("[data-task]");
     if (td) { decideTask(td.dataset.task, td.dataset.d, td, () => openProject(G.project.id)); return; }
+    const ad = e.target.closest("[data-adj]");
+    if (ad) { decideAdj(ad.dataset.adj, ad.dataset.d, ad, () => openProject(G.project.id)); return; }
+    const an = e.target.closest("[data-adjn]");
+    if (an) { adjNotify(an.dataset.adjn, an.dataset.c, an, () => openProject(G.project.id)); return; }
     if (!b) return;
     const p = G.project, act = b.dataset.act;
     const busy = async (fn, ok) => { b.disabled = true; try { const r = await fn(); if (ok) K.toast(typeof ok === "function" ? ok(r) : ok, 4500); await openProject(p.id); } catch (x) { K.toast(x.message, 5000); b.disabled = false; } };
@@ -222,6 +275,8 @@
     else if (act === "manager") pickPerson("اختر مدير المشروع", "من أسماء المنصة (المتطوعين والحسابات)", (pick) => busy(() => A.call("projectSetManager", { id: p.id, pick }), "عُيّن مدير المشروع ووصله تنبيه"));
     else if (act === "deputy") pickPerson("اختر نائبك", "من أسماء المنصة (المتطوعين والحسابات)", (pick) => busy(() => A.call("projectSetDeputy", { id: p.id, pick }), "اختير النائب ووصله تنبيه"));
     else if (act === "task") taskForm();
+    else if (act === "adj") adjForm();
+    else if (act === "payroll" && A.open.payroll) A.open.payroll("");
     else if (act === "sendAll") confirmBox("إرسال التسكين للتعميد", "يُرسل كل المسكّنين بانتظار الإرسال إلى الإدارة للتعميد، ويصل كل متطوع تنبيه.", "أرسل", () => busy(() => A.call("pmSend", { projectId: p.id }), (r) => `أُرسل ${toAr(r.sent)} للتعميد`));
     else if (act === "nodeputy") busy(() => A.call("projectSetDeputy", { id: p.id, pick: null }), "أُزيل النائب");
   }

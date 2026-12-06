@@ -597,3 +597,40 @@ body.stage-mode .mode-pill { color: rgba(255, 255, 255, .8); }
 .sim-panel .now { font-size: 15px; color: var(--ink); }
 .sim-panel .ob { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
 .sim-panel .ob li { padding: 6px 8px; border-radius: 8px; background: var(--well); font-size: 12px; line-height: 1.6; word-break: break-word; }
+
+/* ——— المسير (الجزء الرابع) ——— */
+.pay-top { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; }
+.pay-kpi { padding: 10px 12px; border-radius: var(--radius-md); background: var(--well); text-align: center; min-width: 0; }
+.pay-kpi b { display: block; font-size: 18px; font-weight: 600; color: var(--ink); line-height: 1.3; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pay-kpi.big b { font-size: 22px; }
+.pay-kpi span { font-size: 12.5px; color: var(--muted); }
+.pay-steps { list-style: none; display: flex; gap: 6px; margin: 16px 0 0; padding: 0; counter-reset: s; }
+.pay-steps li { flex: 1; display: flex; align-items: center; gap: 8px; padding: 9px 10px; border-radius: var(--radius-md); background: var(--well); color: var(--muted); font-size: 13.5px; min-width: 0; }
+.pay-steps li .dot { flex: none; width: 24px; height: 24px; border-radius: 50%; display: grid; place-items: center; background: var(--chip); font-size: 13px; }
+.pay-steps li.done { color: #3D8A2A; }
+.pay-steps li.done .dot { background: rgba(108, 189, 83, .2); }
+.pay-steps li.now { color: var(--ink); box-shadow: inset 0 0 0 1.5px var(--accent); }
+.pay-steps li.now .dot { background: var(--accent); color: #fff; }
+.pay-proj.focus { box-shadow: 0 0 0 2px var(--accent); }
+.pay-head { display: grid; grid-template-columns: minmax(0, 2fr) repeat(3, minmax(0, 1fr)) auto; gap: 10px; align-items: center; }
+.pay-head h3 { margin: 0; font-size: 18px; }
+.pay-head small { color: var(--muted); }
+.pay-act { display: flex; flex-wrap: wrap; gap: 6px; justify-content: flex-end; align-items: center; }
+.pay-table { width: 100%; border-collapse: collapse; font-size: 15px; margin-top: 14px; }
+.pay-table th { text-align: start; font-weight: 500; font-size: 13px; color: var(--muted); padding: 8px 6px; border-bottom: 1px solid var(--line-soft); }
+.pay-table td { padding: 10px 6px; border-bottom: 1px solid var(--line-soft); vertical-align: top; }
+.pay-table td small { display: block; color: var(--muted); font-size: 12.5px; }
+.pay-log ul { margin: 10px 0 0; padding: 0 18px 0 0; font-size: 13.5px; line-height: 1.9; color: var(--ink-2); }
+.pay-log summary { cursor: pointer; font-weight: 600; }
+@media (max-width: 760px) {
+  .pay-top { grid-template-columns: repeat(2, 1fr); }
+  .pay-steps { flex-direction: column; }
+  .pay-head { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .pay-head > div:first-child, .pay-act { grid-column: 1 / -1; justify-content: flex-start; }
+  .pay-table thead { display: none; }
+  .pay-table tr { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 12px; padding: 12px 0; border-bottom: 1px solid var(--line-soft); }
+  .pay-table td { border: 0; padding: 0; }
+  .pay-table td:first-child { grid-column: 1 / -1; font-weight: 500; }
+  .pay-table td[data-l]::before { content: attr(data-l) ": "; color: var(--muted); font-size: 13px; }
+  .pay-table td[data-l="المستحق"] { grid-column: 1 / -1; }
+}

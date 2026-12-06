@@ -123,7 +123,7 @@ const TABLES = {
   adjustments: { name: 'الإضافات', pk: 'id', cols: [
     ['id', 'المعرف'], ['projectId', 'المشروع'], ['scope', 'النطاق'], ['regId', 'رقم التسجيل'], ['type', 'النوع'], ['value', 'القيمة'],
     ['reason', 'المبرر'], ['cycleId', 'الدورة'], ['status', 'الحالة'], ['requestedBy', 'طلبها'], ['requestedAt', 'تاريخ الطلب'],
-    ['decidedBy', 'قرار'], ['decidedAt', 'تاريخ القرار'], ['notify', 'إعلام المتطوع'], ['notifiedAt', 'تاريخ الإعلام']
+    ['decidedBy', 'قرار'], ['decidedAt', 'تاريخ القرار'], ['notify', 'إعلام المتطوع'], ['notifiedAt', 'تاريخ الإعلام'], ['note', 'ملاحظة']
   ] },
   cycles: { name: 'دورات المسير', pk: 'id', cols: [
     ['id', 'الدورة'], ['start', 'من'], ['end', 'إلى'], ['status', 'الحالة'], ['stage', 'المرحلة'], ['created', 'الإنشاء'],
