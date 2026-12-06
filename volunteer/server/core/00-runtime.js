@@ -130,3 +130,10 @@ function maskIban(v) { v = String(v || '').replace(/\s/g, ''); return v ? v.slic
 function* newToken() { return ((yield Sys.uuid()) + (yield Sys.uuid())).replace(/-/g, ''); }
 function* newId(prefix) { return (prefix || '') + (yield Sys.uuid()).replace(/-/g, '').slice(0, 10); }
 function* hash(s) { const salt = (yield KV.get('SALT')) || ''; return yield Sys.sha256(salt + '|' + s); }
+
+// تسجيل العمليات والمهام المجدولة من ملفات الأجزاء (يقرؤها الموجّه 90-router.js)
+const EXTRA_ROUTES = [];
+function route(name, fn, auth) { EXTRA_ROUTES.push([name, fn, auth]); }
+// كل مهمة: { name, label, due(ctx) → مفتاح التشغيل أو '' , run(ctx) }
+const JOBS = [];
+function job(def) { JOBS.push(def); }

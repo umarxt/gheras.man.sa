@@ -485,3 +485,55 @@ body.stage-mode .mode-pill { color: rgba(255, 255, 255, .8); }
 .admin-tabs-m { max-width: 100%; overflow-x: auto; scrollbar-width: none; -webkit-overflow-scrolling: touch; }
 .admin-tabs-m::-webkit-scrollbar { display: none; }
 .admin-tabs-m button { flex-shrink: 0; }
+
+/* ===================== المرحلة الثانية: بوابة الحسابات والمشاريع ===================== */
+.st[data-s="بانتظار توقيع ولي الأمر"] { --c: var(--st-employer); }
+.st[data-s="بانتظار مدير المشروع"], .st[data-s="مسكّن بانتظار الإرسال"] { --c: var(--st-pending); }
+.st[data-s="منتهي"] { --c: var(--muted); }
+.st[data-s="مسودة"] { --c: var(--muted); }
+.st[data-s="بانتظار التعميد"] { --c: var(--st-pending); }
+.st[data-s="معاد للتعديل"] { --c: var(--st-changes); }
+.st[data-s="معمّد"] { --c: var(--st-approved); }
+.me-name { font-size: 14px; color: var(--muted); max-width: 18ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.out-btn:hover { color: var(--danger); }
+@media (max-width: 640px) { .me-name { display: none; } }
+.sched { display: grid; gap: 8px; }
+.sched-row { display: grid; grid-template-columns: minmax(130px, 1fr) 130px 110px; gap: 10px; align-items: center; padding: 6px 12px; border-radius: var(--radius-md); background: var(--well); opacity: .72; transition: opacity .2s; }
+.sched-row.on { opacity: 1; }
+.sched-row .toggle { padding: 4px 0; background: none; box-shadow: none; }
+.sched-row input:disabled { opacity: .45; }
+@media (max-width: 520px) { .sched-row { grid-template-columns: 1fr 1fr; } .sched-row .toggle { grid-column: 1 / -1; } }
+.role-item .grid-3 { gap: 10px; }
+.pj-list { display: grid; gap: 12px; }
+.pj-card { display: grid; grid-template-columns: 64px 1fr auto; gap: 14px; align-items: center; text-align: start; width: 100%; padding: 14px 16px; border: 0; border-radius: var(--radius-lg, 18px); background: var(--surface); box-shadow: var(--knob); color: var(--ink); cursor: pointer; font: inherit; transition: transform .15s; }
+.pj-card:hover { transform: translateY(-1px); }
+.pj-card .prog-img { width: 64px; height: 64px; }
+.pj-card h4 { margin: 0 0 6px; font-weight: 500; font-size: 17px; }
+.pj-card .chips { gap: 6px; }
+@media (max-width: 560px) { .pj-card { grid-template-columns: 48px 1fr; } .pj-card .prog-img { width: 48px; height: 48px; } .pj-card .st { grid-column: 1 / -1; justify-self: start; } }
+.pj-actions { display: flex; flex-wrap: wrap; gap: 10px; margin: 0 0 18px; }
+.invite-box { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; padding: 14px 16px; border-radius: var(--radius-md); background: var(--well); }
+.invite-box code { flex: 1 1 260px; direction: ltr; text-align: left; font-size: 13px; word-break: break-all; color: var(--ink-2); }
+.role-table { width: 100%; border-collapse: collapse; font-size: 15px; }
+.role-table th { text-align: start; font-weight: 500; font-size: 13px; color: var(--muted); padding: 8px 6px; border-bottom: 1px solid var(--line-soft); }
+.role-table td { padding: 10px 6px; border-bottom: 1px solid var(--line-soft); vertical-align: top; }
+.role-table td small { display: block; color: var(--muted); font-size: 13px; }
+.table-wrap { overflow-x: auto; }
+.pick-list { display: grid; gap: 8px; margin-top: 12px; }
+.pick-row { display: flex; justify-content: space-between; align-items: center; gap: 10px; width: 100%; padding: 10px 14px; border: 0; border-radius: var(--radius-md); background: var(--well); color: var(--ink); font: inherit; cursor: pointer; text-align: start; }
+.pick-row:hover { outline: 2px solid var(--accent); }
+.pick-row small { color: var(--muted); font-size: 13px; }
+.staff-row { display: grid; grid-template-columns: 1fr auto; gap: 8px; align-items: center; width: 100%; padding: 12px 16px; border: 0; border-radius: var(--radius-md); background: var(--surface); box-shadow: var(--knob); color: var(--ink); font: inherit; cursor: pointer; text-align: start; }
+.staff-row small { display: block; color: var(--muted); font-size: 13px; }
+.chk-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 8px; }
+@media (max-width: 560px) {
+  .role-table thead { display: none; }
+  .role-table tr { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 4px 10px; padding: 12px 0; border-bottom: 1px solid var(--line-soft); }
+  .role-table td { border: 0; padding: 0; }
+  .role-table td:first-child { grid-column: 1 / -1; font-weight: 500; }
+  .role-table td:nth-child(2)::before { content: "المسجلون: "; color: var(--muted); font-size: 13px; }
+  .role-table td:nth-child(3)::before { content: "الساعات: "; color: var(--muted); font-size: 13px; }
+  .role-table td:nth-child(4)::before { content: "النقل: "; color: var(--muted); font-size: 13px; }
+  .role-table td:nth-child(5)::before { content: "الإعاشة: "; color: var(--muted); font-size: 13px; }
+  .role-table td:nth-child(6)::before { content: "مع الأطفال: "; color: var(--muted); font-size: 13px; }
+}

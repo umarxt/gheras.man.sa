@@ -8,7 +8,7 @@ const ROUTES = {
   resubmit: [apiResubmit, 'public'], resendLinks: [apiResendLinks, 'public'],
   employerView: [apiEmployerView, 'public'], employerSign: [apiEmployerSign, 'public'], resendEmployer: [apiResendEmployer, 'public'],
   // ——— الإدارة (المرحلة الأولى) ———
-  adminLogin: [function* (p) { return { role: has(p.who, 'admin') ? 'admin' : 'uploader', me: { name: p.who.name, roles: p.who.roles, kind: p.who.kind } }; }, ['platform', 'pm', 'deputy', 'programs', 'exec', 'finance']],
+  adminLogin: [function* (p) { yield* rememberSite(p.siteUrl); return { role: has(p.who, 'admin') ? 'admin' : 'uploader', me: { name: p.who.name, roles: p.who.roles, kind: p.who.kind } }; }, ['platform', 'pm', 'deputy', 'programs', 'exec', 'finance']],
   platformLoad: [apiPlatformLoad, ['platform']], testWhatsapp: [apiTestWhatsapp, ['admin']], adminLoad: [apiAdminLoad, ['admin']],
   regDetail: [apiRegDetail, ['admin', 'pm', 'deputy']], adminFile: [apiAdminFile, ['admin', 'pm', 'deputy']],
   checkSupervisor: [apiCheckSupervisor, ['admin']], approve: [apiApprove, ['admin']], requestChanges: [apiRequestChanges, ['admin', 'pm', 'deputy']], reject: [apiReject, ['admin', 'pm']],
@@ -22,8 +22,8 @@ const ROUTES = {
   // ——— بيئة الاختبار ———
   simGet: [apiSimGet, 'public'], simSet: [apiSimSet, 'public'], simRun: [apiSimRun, 'public'], simOutbox: [apiSimOutbox, 'public'], simSeed: [apiSimSeed, 'public']
 };
-// تضيف الأجزاء التالية عملياتها هنا
-function route(name, fn, auth) { ROUTES[name] = [fn, auth]; }
+// عمليات الأجزاء التالية (تسجلها route() في ملفاتها)
+EXTRA_ROUTES.forEach(function (r) { ROUTES[r[0]] = [r[1], r[2]]; });
 
 function* handle(p) {
   yield* beginRequest();
@@ -46,8 +46,6 @@ function errorReply(err) {
 // ===================== المهام المجدولة =====================
 // كل مهمة: { name, every: 'tick' | 'daily', hour?, due(ctx) → مفتاح التشغيل أو '' , run(ctx) }
 // المفتاح يمنع تكرار التشغيل (يحفظ في KV باسم JOB_<name>).
-const JOBS = [];
-function job(def) { JOBS.push(def); }
 function* cronTick(only) {
   yield* beginRequest();
   yield* migrate();

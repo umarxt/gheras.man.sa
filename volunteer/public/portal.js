@@ -1,0 +1,190 @@
+/* تطوع غراس — بوابة الحسابات (المرحلة الثانية): المشاريع والحسابات.
+   يعتمد على admin.js (window.ADM). */
+(function () {
+  "use strict";
+  const K = GherasKit, $ = K.$, $$ = K.$$, T = TG, esc = T.esc, toAr = T.toAr;
+  const A = window.ADM, ic = A.ic;
+  const PS = { DRAFT: "مسودة", SUBMITTED: "بانتظار التعميد", RETURNED: "معاد للتعديل", APPROVED: "معمّد", CLOSED: "منتهي" };
+  const ROLES = { admin: "الإدارة", pm: "مدير مشروع", deputy: "نائب مدير مشروع", platform: "مسؤول المنصة الوطنية", programs: "مدير إدارة البرامج والأثر التنموي", exec: "المدير التنفيذي", finance: "المالية" };
+  const money = (n) => (Number(n) ? toAr(Math.round(Number(n) * 100) / 100) + " ريال" : "—");
+  const BASIS = { day: "عن كل يوم حضور", hour: "عن كل ساعة", month: "شهريا", program: "للبرنامج كاملا" };
+  const loading = (h) => { $("#view").innerHTML = `<div class="wrap step">${A.hero(A.isAdmin() ? "لوحة الإدارة" : "البوابة", h, "")}<p class="empty">جار التحميل…</p></div>`; };
+  let LIST = null, PF = "";
+
+  // ===================== قائمة المشاريع =====================
+  async function viewProjects() {
+    const mine = !A.isAdmin() && (A.me().roles.includes("pm") || A.me().roles.includes("deputy"));
+    loading(mine ? "مشاريعي" : "المشاريع");
+    try { LIST = await A.call("projects"); } catch (e) { K.toast(e.message); return; }
+    drawList(mine);
+  }
+  function drawList(mine) {
+    const all = LIST.projects, n = (s) => all.filter((p) => !s || p.projStatus === s).length;
+    const stats = [["", "الكل", "var(--accent)"], [PS.DRAFT, "مسودة", "var(--muted)"], [PS.SUBMITTED, "بانتظار التعميد", "var(--st-pending)"], [PS.RETURNED, "معاد للتعديل", "var(--st-changes)"], [PS.APPROVED, "معمّد", "var(--st-approved)"], [PS.CLOSED, "منتهي", "var(--muted)"]];
+    const list = all.filter((p) => !PF || p.projStatus === PF);
+    const lead = mine ? "أضف مشروعك بأدواره وساعات أيامه، ثم اطلب تنفيذه من الإدارة" : "مشاريع المتطوعين وأدوارها وتعميدها";
+    $("#view").innerHTML = `<div class="wrap step">${A.hero(A.isAdmin() ? "لوحة الإدارة" : "البوابة", mine ? "مشاريعي" : "المشاريع", lead, n(PS.SUBMITTED) || null)}
+      <div class="stat-row" role="group" aria-label="تصفية حسب الحالة">${stats.map(([s, t, c]) => `<button class="stat" type="button" data-pf="${esc(s)}" aria-pressed="${PF === s}" style="--c:${c}"><b>${toAr(n(s))}</b><span>${t}</span></button>`).join("")}</div>
+      ${LIST.canCreate ? `<div class="pj-actions"><button class="btn btn-primary btn-icon" type="button" id="pjNew">${ic.plus}مشروع جديد</button></div>` : ""}
+      <div class="pj-list">${list.map(card).join("") || `<p class="empty">${all.length ? "لا نتائج مطابقة" : mine ? "لا توجد مشاريع بعد. ابدأ بمشروع جديد، أو انتظر تعيينك من الإدارة." : "لا توجد مشاريع بعد"}</p>`}</div></div>`;
+    $(".stat-row").onclick = (e) => { const b = e.target.closest("[data-pf]"); if (!b) return; PF = b.dataset.pf; drawList(mine); };
+    $("#view").onclick = (e) => { const b = e.target.closest("[data-pj]"); if (b) openProject(b.dataset.pj); };
+    if ($("#pjNew")) $("#pjNew").onclick = () => A.editProject(null, { gherasPrograms: LIST.gherasPrograms, back: () => A.go("projects") });
+  }
+  function card(p) {
+    const dates = p.startDate ? `${T.fmtDate(p.startDate)} — ${T.fmtDate(p.endDate)}` : "بلا تاريخ";
+    const pend = (p.byStatus || {})["بانتظار مدير المشروع"] || 0;
+    return `<button class="pj-card" type="button" data-pj="${esc(p.id)}">
+      <span class="prog-img" aria-hidden="true">${p.image ? `<img src="${esc(p.image)}" alt="">` : A.tree}</span>
+      <span><h4>${esc(p.name)}</h4><span class="chips">
+        ${p.gherasProgram ? `<span class="chip">${esc(p.gherasProgram)}</span>` : ""}<span class="chip">${dates}</span>
+        <span class="chip">${toAr(p.roles)} أدوار — ${toAr(p.seats)} مقعد</span><span class="chip">${toAr(p.regs)} مسجل</span>
+        ${p.manager ? `<span class="chip">المدير: ${esc(p.manager)}</span>` : '<span class="chip warn">بلا مدير</span>'}
+        ${p.mine === "deputy" ? '<span class="chip">أنت النائب</span>' : ""}${pend ? `<span class="chip warn">${toAr(pend)} بانتظار موافقتك</span>` : ""}
+      </span></span>
+      <span class="st" data-s="${esc(p.projStatus)}">${esc(p.projStatus)}</span></button>`;
+  }
+
+  // ===================== صفحة المشروع =====================
+  let G = null;
+  async function openProject(id) {
+    $("#dock").hidden = true; $("#view").onclick = null;
+    loading("المشروع");
+    try { G = await A.call("projectGet", { id }); } catch (e) { K.toast(e.message); A.go("projects"); return; }
+    drawProject();
+    window.scrollTo(0, 0);
+  }
+  A.open.project = openProject;
+  function drawProject() {
+    const p = G.project, c = G.can, st = p.projStatus || PS.DRAFT;
+    if (p.inviteLink && !/^https?:/.test(p.inviteLink)) p.inviteLink = new URL(p.inviteLink, location.href).href;
+    const kv = (k, v) => (v ? `<div><dt>${k}</dt><dd>${v}</dd></div>` : "");
+    const acts = [];
+    if (c.edit) acts.push(`<button class="btn btn-line btn-icon" type="button" data-act="edit">${ic.doc}تعديل</button>`);
+    else if (c.manage && st === PS.APPROVED) acts.push(`<button class="btn btn-line" type="button" data-act="edit">النطاق والحضور</button>`);
+    if (c.manage && [PS.DRAFT, PS.RETURNED].includes(st)) acts.push(`<button class="btn btn-primary" type="button" data-act="submit">طلب التنفيذ</button>`);
+    if (c.admin && st === PS.SUBMITTED) acts.push(`<button class="btn btn-ok btn-icon" type="button" data-act="approve">${ic.tick}تعميد</button><button class="btn btn-line" type="button" data-act="return">إعادة للتعديل</button>`);
+    if (c.manage && st === PS.APPROVED) acts.push(`<button class="btn btn-line" type="button" data-act="state">${p.state === "مفتوح" ? "إيقاف التسجيل مؤقتا" : "فتح التسجيل"}</button>`);
+    if (c.manage && (A.me().roles.includes("pm") || c.admin)) acts.push(`<button class="btn btn-ghost btn-icon" type="button" data-act="clone">${ic.copy}نسخ كمشروع جديد</button>`);
+    if (c.admin && st === PS.APPROVED) acts.push(`<button class="btn btn-ghost" type="button" data-act="close">إنهاء المشروع</button>`);
+    if (c.admin && st === PS.CLOSED) acts.push(`<button class="btn btn-ghost" type="button" data-act="reopen">إعادة فتح</button>`);
+    const roleRows = G.roles.map((r) => `<tr><td>${esc(r.title)}${r.tasks ? `<small>${esc(r.tasks)}</small>` : ""}</td><td>${toAr(r.taken || 0)} من ${toAr(r.count)}</td><td>${toAr(r.hours)}</td>
+      <td>${money(r.transport)}${r.transport ? `<small>${BASIS[r.costBasis] || ""}</small>` : ""}</td><td>${money(r.meal)}${r.meal ? `<small>${BASIS[r.costBasis] || ""}</small>` : ""}</td><td>${r.childContact ? '<span class="chip warn">نعم</span>' : "لا"}</td></tr>`).join("");
+    const regRows = (G.regs || []).map((r) => `<button class="reg-row" type="button" data-reg="${esc(r.regId)}"><span><span class="nm">${esc(r.name)}</span><small><bdi dir="ltr">${esc(r.regId)}</bdi> — ${esc(r.nationality)}</small></span>
+      <span class="pg">${esc(r.roleTitle || "")}</span><span class="dt"><small>${T.fmtDate(r.created)}</small></span><span class="st" data-s="${esc(r.status)}">${esc(r.status)}</span></button>`).join("");
+    const t = G.totals || {};
+    $("#view").innerHTML = `<div class="wrap step">
+      <div class="step-hero"><div><p class="eyebrow">${esc(p.gherasProgram || "مشروع")}${p.size ? " — مبادرة " + esc(p.size) : ""}</p><h1>${esc(p.name)}</h1><p class="lead"><span class="st" data-s="${esc(st)}">${esc(st)}</span>${st === PS.APPROVED ? ` &nbsp;التسجيل ${esc(p.state)}` : ""}</p></div></div>
+      <div class="band" aria-hidden="true"></div>
+      ${st === PS.RETURNED && p.returnNote ? `<div class="note-box"><strong>ملاحظة الإدارة</strong>${esc(p.returnNote)}</div>` : ""}
+      ${st === PS.SUBMITTED ? `<div class="note-box"><strong>بانتظار التعميد</strong>طُلب التنفيذ ${A.fmtDT(p.submittedAt)}${c.admin ? "، راجع البيانات ثم عمّد أو أعد بملاحظة." : "، ويصلك تنبيه عند قرار الإدارة."}</div>` : ""}
+      <div class="pj-actions">${acts.join("")}<span class="grow"></span><button class="btn btn-ghost" type="button" data-act="back">كل المشاريع</button></div>
+      ${p.inviteLink ? `<div class="card"><h2 class="card-title">رابط الدعوة</h2><p class="hint" style="margin:-10px 0 12px">أرسله للمتطوعين: يرى كل واحد الأدوار ومهامها وساعاتها وتكاليفها قبل أن يلتزم.</p>
+        <div class="invite-box"><code>${esc(p.inviteLink)}</code><button class="btn btn-line btn-sm btn-icon" type="button" data-act="copy">${ic.copy}نسخ</button>
+        <a class="btn btn-ghost btn-sm" target="_blank" rel="noopener" href="https://wa.me/?text=${encodeURIComponent("سجّل متطوعا في " + p.name + " مع جمعية غراس: " + p.inviteLink)}">مشاركة واتساب</a></div></div>` : ""}
+      <div class="card"><h2 class="card-title">الفريق</h2><dl class="kv">
+        <div><dt>مدير المشروع</dt><dd>${G.manager ? esc(G.manager.name) : '<span class="chip warn">لم يُعيّن</span>'} ${c.admin ? '<button class="link-btn" type="button" data-act="manager">' + (G.manager ? "تغيير" : "تعيين") + "</button>" : ""}</dd></div>
+        <div><dt>النائب</dt><dd>${G.deputy ? esc(G.deputy.name) : "—"} ${c.manage ? '<button class="link-btn" type="button" data-act="deputy">' + (G.deputy ? "تغيير" : "اختيار") + "</button>" + (G.deputy ? ' <button class="link-btn" type="button" data-act="nodeputy">إزالة</button>' : "") : ""}</dd></div>
+      </dl></div>
+      <div class="card"><h2 class="card-title">المواعيد والمكان</h2><dl class="kv">
+        ${kv("التاريخ", p.startDate ? T.fmtDate(p.startDate) + " — " + T.fmtDate(p.endDate) : "")}
+        ${kv("ساعات الأيام", esc(G.scheduleText))}
+        ${kv("أيام الدوام", t.sessions ? toAr(t.sessions) + " يوم، " + toAr(t.hours) + " ساعة" : "")}
+        ${kv("المكان", esc(p.location || ""))}
+        ${kv("نطاق الحضور", p.geo ? `${esc(p.geo.label || "")} — ${toAr(p.geo.radius)} متر <a class="link-btn" target="_blank" rel="noopener" href="https://www.google.com/maps?q=${p.geo.lat},${p.geo.lng}">الخريطة</a>` : '<span class="chip warn">لم يُحدد</span>')}
+        ${kv("تأكيد منتصف الدوام", p.midCheck ? "مفعّل" : "غير مفعّل")}
+        ${kv("الفئة", esc(p.gender))}
+      </dl>${p.desc ? `<p style="margin:14px 0 0">${esc(p.desc)}</p>` : ""}</div>
+      <div class="card"><h2 class="card-title">الأدوار</h2>${G.roles.length ? `<div class="table-wrap"><table class="role-table"><thead><tr><th>الدور</th><th>المسجلون</th><th>الساعات</th><th>النقل</th><th>الإعاشة</th><th>مع الأطفال</th></tr></thead><tbody>${roleRows}</tbody></table></div>` : '<p class="hint">لا توجد أدوار بعد</p>'}</div>
+      ${c.staff || c.admin ? `<div class="card"><h2 class="card-title">المتطوعون</h2><div class="reg-list" id="pjRegs">${regRows || `<p class="empty">${st === PS.APPROVED ? "لا تسجيلات بعد. أرسل رابط الدعوة." : "تبدأ التسجيلات بعد التعميد."}</p>`}</div></div>` : ""}
+    </div>`;
+    $("#view").onclick = onProjectClick;
+  }
+  async function onProjectClick(e) {
+    const b = e.target.closest("[data-act]");
+    const rr = e.target.closest("[data-reg]");
+    if (rr && A.open.reg) { A.open.reg(rr.dataset.reg, G); return; }
+    if (!b) return;
+    const p = G.project, act = b.dataset.act;
+    const busy = async (fn, ok) => { b.disabled = true; try { const r = await fn(); if (ok) K.toast(typeof ok === "function" ? ok(r) : ok, 4500); await openProject(p.id); } catch (x) { K.toast(x.message, 5000); b.disabled = false; } };
+    if (act === "back") A.go("projects");
+    else if (act === "edit") A.editProject(G, { back: () => openProject(p.id) });
+    else if (act === "copy") A.copyText(p.inviteLink, "نُسخ رابط الدعوة");
+    else if (act === "submit") busy(() => A.call("projectSubmit", { id: p.id }), "أُرسل طلب التنفيذ للإدارة");
+    else if (act === "approve") confirmBox("تعميد المشروع", `بعد التعميد يُفتح التسجيل في <strong>${esc(p.name)}</strong> عبر رابط الدعوة، ويصل مدير المشروع تنبيه.`, "تعميد", () => busy(() => A.call("projectDecide", { id: p.id, decision: "approve" }), "عُمّد المشروع"));
+    else if (act === "return") noteBox("إعادة المشروع للتعديل", "ملاحظتك لمدير المشروع", (note) => busy(() => A.call("projectDecide", { id: p.id, decision: "return", note }), "أُعيد المشروع لمديره"));
+    else if (act === "state") busy(() => A.call("projectState", { id: p.id, open: p.state !== "مفتوح" }), (r) => "التسجيل الآن " + r.state);
+    else if (act === "clone") { b.disabled = true; try { const r = await A.call("projectClone", { id: p.id }); K.toast("نُسخ المشروع بأدواره. حدّد التواريخ الجديدة."); const g = await A.call("projectGet", { id: r.id }); A.editProject(g, { back: () => openProject(r.id) }); } catch (x) { K.toast(x.message); b.disabled = false; } }
+    else if (act === "close") confirmBox("إنهاء المشروع", "يُغلق التسجيل وينتقل المشروع إلى «منتهي». تبقى بياناته وسجلاته كما هي.", "إنهاء", () => busy(() => A.call("projectClose", { id: p.id }), "انتهى المشروع"));
+    else if (act === "reopen") busy(() => A.call("projectClose", { id: p.id, reopen: true }), "أُعيد فتح المشروع");
+    else if (act === "manager") pickPerson("اختر مدير المشروع", "من أسماء المنصة (المتطوعين والحسابات)", (pick) => busy(() => A.call("projectSetManager", { id: p.id, pick }), "عُيّن مدير المشروع ووصله تنبيه"));
+    else if (act === "deputy") pickPerson("اختر نائبك", "من أسماء المنصة (المتطوعين والحسابات)", (pick) => busy(() => A.call("projectSetDeputy", { id: p.id, pick }), "اختير النائب ووصله تنبيه"));
+    else if (act === "nodeputy") busy(() => A.call("projectSetDeputy", { id: p.id, pick: null }), "أُزيل النائب");
+  }
+
+  // ——— نوافذ مساعدة ———
+  function confirmBox(title, html, okText, fn) {
+    A.modal(title, `<p class="lead" style="margin:0">${html}</p>`, `<button class="btn btn-ghost" type="button" data-close>إلغاء</button><span class="grow"></span><button class="btn btn-primary" type="button" id="cfOk">${okText}</button>`);
+    $("#cfOk").onclick = () => { A.closeModal(); fn(); };
+  }
+  function noteBox(title, label, fn) {
+    A.modal(title, A.fld("nbText", label, '<textarea class="textarea" id="nbText"></textarea>'), `<button class="btn btn-ghost" type="button" data-close>إلغاء</button><span class="grow"></span><button class="btn btn-primary" type="button" id="nbOk">إرسال</button>`);
+    setTimeout(() => $("#nbText").focus(), 60);
+    $("#nbOk").onclick = () => { const v = $("#nbText").value.trim(); if (!v) { K.toast("اكتب الملاحظة"); return; } A.closeModal(); fn(v); };
+  }
+  A.confirmBox = confirmBox; A.noteBox = noteBox;
+  function pickPerson(title, hint, fn) {
+    A.modal(title, `<p class="hint" style="margin:0 0 10px">${hint}</p><input class="input" id="ppQ" type="search" placeholder="اكتب الاسم أو الجوال أو رقم الهوية" aria-label="بحث"><div class="pick-list" id="ppList"></div>`, null);
+    let h = 0, people = [];
+    $("#ppQ").addEventListener("input", (e) => {
+      clearTimeout(h); const q = e.target.value.trim();
+      if (q.length < 2) { $("#ppList").innerHTML = ""; return; }
+      h = setTimeout(async () => {
+        try { people = (await A.call("peopleSearch", { q })).people; } catch (x) { K.toast(x.message); return; }
+        $("#ppList").innerHTML = people.map((x, i) => `<button class="pick-row" type="button" data-pi="${i}"><span>${esc(x.name)}<small> — ${esc(x.source)}${x.roles && x.roles.length ? "، " + x.roles.map((r) => ROLES[r] || r).join("، ") : ""}</small></span><small dir="ltr">${esc(x.phone || "")}</small></button>`).join("") || '<p class="hint">لا نتائج. أضف الشخص في «المتطوعون» أو «الحسابات» أولا.</p>';
+      }, 250);
+    });
+    $("#ppList").onclick = (e) => { const b = e.target.closest("[data-pi]"); if (!b) return; const x = people[+b.dataset.pi]; A.closeModal(); fn(x.id ? { id: x.id } : { nationalId: x.nationalId }); };
+    setTimeout(() => $("#ppQ").focus(), 60);
+  }
+  A.pickPerson = pickPerson;
+
+  // ===================== الحسابات (الإدارة) =====================
+  let STAFF = [];
+  async function viewStaff() {
+    loading("الحسابات");
+    try { STAFF = (await A.call("staffList")).staff; } catch (e) { K.toast(e.message); return; }
+    const noPhone = STAFF.filter((s) => s.active && !s.phone).length;
+    const by = (r) => STAFF.filter((s) => s.roles.includes(r)).length;
+    $("#view").innerHTML = `<div class="wrap step">${A.hero("لوحة الإدارة", "الحسابات", "مديرو المشاريع ونوابهم والمعتمدون ومسؤول المنصة الوطنية. يدخلون بجوالهم برمز تحقق.", STAFF.filter((s) => s.active).length)}
+      ${noPhone ? `<div class="note-box"><strong>أكمل أرقام الجوال</strong>${toAr(noPhone)} حساب بلا جوال، فلا يستطيع الدخول ولا تصله تنبيهات الاعتماد. اضغط عليه وأضف رقمه.</div>` : ""}
+      <div class="stat-row">${["pm", "deputy", "programs", "exec", "finance", "platform"].map((r) => `<div class="stat"><b>${toAr(by(r))}</b><span>${ROLES[r]}</span></div>`).join("")}</div>
+      <div class="pj-actions"><button class="btn btn-primary btn-icon" type="button" id="stNew">${ic.plus}حساب جديد</button></div>
+      <div class="pj-list">${STAFF.map((s) => `<button class="staff-row" type="button" data-st="${esc(s.id)}" style="${s.active ? "" : "opacity:.55"}"><span>${esc(s.name)}<small>${esc(s.title || "")}${s.title ? " — " : ""}${s.roles.map((r) => ROLES[r] || r).join("، ") || "بلا صلاحية"}</small></span>
+        <span class="chips">${s.phone ? `<span class="chip" dir="ltr">${esc(s.phone)}</span>` : '<span class="chip warn">بلا جوال</span>'}${s.active ? "" : '<span class="chip">موقوف</span>'}</span></button>`).join("") || '<p class="empty">لا توجد حسابات</p>'}</div></div>`;
+    $("#stNew").onclick = () => editStaff(null);
+    $("#view").onclick = (e) => { const b = e.target.closest("[data-st]"); if (b) editStaff(STAFF.find((s) => s.id === b.dataset.st)); };
+  }
+  function editStaff(s) {
+    s = s || { name: "", phone: "", email: "", nationalId: "", roles: [], title: "", active: true };
+    A.modal(s.id ? "تعديل حساب" : "حساب جديد", `<div class="grid">
+      ${A.fld("sfName", "الاسم", A.inp("sfName", s.name))}
+      <div class="grid grid-2">${A.fld("sfPhone", "الجوال", A.inp("sfPhone", s.phone, 'inputmode="tel" dir="ltr" placeholder="05xxxxxxxx"'))}${A.fld("sfEmail", "البريد", A.inp("sfEmail", s.email, 'dir="ltr"'))}</div>
+      <div class="grid grid-2">${A.fld("sfId", "رقم الهوية (اختياري)", A.inp("sfId", s.nationalId, 'inputmode="numeric" dir="ltr"'))}${A.fld("sfTitle", "الصفة", A.inp("sfTitle", s.title))}</div>
+      <div class="field"><span class="field-label">الصلاحيات</span><div class="chk-grid">${Object.keys(ROLES).map((r) => `<label class="toggle"><span class="t">${ROLES[r]}</span><input type="checkbox" data-role="${r}" ${s.roles.includes(r) ? "checked" : ""}><span class="sw" aria-hidden="true"></span></label>`).join("")}</div>
+        <p class="hint">المعتمدون في المسير: مدير إدارة البرامج، ثم المدير التنفيذي، ثم المالية.</p></div>
+      ${s.id ? `<label class="toggle"><span class="t">الحساب نشط</span><input type="checkbox" id="sfActive" ${s.active ? "checked" : ""}><span class="sw" aria-hidden="true"></span></label>` : ""}
+    </div>`, `<button class="btn btn-ghost" type="button" data-close>إلغاء</button><span class="grow"></span><button class="btn btn-primary" type="button" id="sfSave">حفظ</button>`);
+    $("#sfSave").onclick = async (e) => {
+      const v = (id) => $("#" + id).value.trim();
+      const out = { id: s.id, name: v("sfName"), phone: T.toEn(v("sfPhone")).replace(/\D/g, ""), email: v("sfEmail"), nationalId: T.toEn(v("sfId")).replace(/\D/g, ""), title: v("sfTitle"),
+        roles: $$("[data-role]").filter((i) => i.checked).map((i) => i.dataset.role) };
+      if ($("#sfActive")) out.active = $("#sfActive").checked;
+      e.target.disabled = true;
+      try { await A.call("saveStaff", { staff: out }); A.closeModal(); K.toast("حُفظ الحساب"); viewStaff(); } catch (x) { K.toast(x.message, 4500); e.target.disabled = false; }
+    };
+  }
+
+  A.VIEWS.projects = viewProjects;
+  A.VIEWS.staff = viewStaff;
+})();
