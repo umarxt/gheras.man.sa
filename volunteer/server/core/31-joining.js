@@ -371,6 +371,11 @@ function* creditedHours(regId) {
 function* volunteerProjectView(r, prog) {
   const role = r.roleId ? yield DB.get('roles', r.roleId) : null;
   const out = { role: publicRole(role), scheduleText: scheduleText(prog.schedule), totals: scheduleTotals(prog), geo: prog.geo ? { label: prog.geo.label, radius: prog.geo.radius } : null };
+  if (r.status === STATUS.APPROVED && prog.projStatus !== PROJECT.CLOSED) {
+    out.today = yield* dayState(r, prog, today()); out.nowMs = nowMs();
+    if (prog.geo) { out.geo.lat = prog.geo.lat; out.geo.lng = prog.geo.lng; }
+    if (isTest() && SIM && SIM.lat != null) out.simGeo = true;
+  }
   if (role && role.childContact === YES || [STATUS.PM, STATUS.ASSIGNED, STATUS.PENDING, STATUS.APPROVED].indexOf(r.status) >= 0) out.protection = yield* protectionStatus(r.nationalId);
   out.protectionRequired = !!(role && role.childContact === YES);
   if (r.status === STATUS.APPROVED || r.status === STATUS.ENDED) {

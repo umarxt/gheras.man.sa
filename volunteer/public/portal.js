@@ -55,6 +55,7 @@
   // ===================== صفحة المشروع =====================
   let G = null;
   async function openProject(id) {
+    if (!G || G.project.id !== id) SHEET_DATE = "";
     $("#dock").hidden = true; $("#view").onclick = null;
     loading("المشروع");
     try { G = await A.call("projectGet", { id }); } catch (e) { K.toast(e.message); A.go("projects"); return; }
@@ -106,11 +107,59 @@
       </dl>${p.desc ? `<p style="margin:14px 0 0">${esc(p.desc)}</p>` : ""}</div>
       <div class="card"><h2 class="card-title">الأدوار</h2>${G.roles.length ? `<div class="table-wrap"><table class="role-table"><thead><tr><th>الدور</th><th>المسجلون</th><th>الساعات</th><th>النقل</th><th>الإعاشة</th><th>مع الأطفال</th></tr></thead><tbody>${roleRows}</tbody></table></div>` : '<p class="hint">لا توجد أدوار بعد</p>'}</div>
       ${c.staff || c.admin ? `<div class="card"><h2 class="card-title">المتطوعون</h2>${regSummary()}<div class="reg-list" id="pjRegs">${regRows || `<p class="empty">${st === PS.APPROVED ? "لا تسجيلات بعد. أرسل رابط الدعوة." : "تبدأ التسجيلات بعد التعميد."}</p>`}</div></div>` : ""}
+      ${(c.staff || c.admin) && st === PS.APPROVED ? `<div class="card" id="attSheet"><h2 class="card-title">كشف الحضور</h2><p class="empty">جار التحميل…</p></div>` : ""}
       ${(c.staff || c.admin) && st === PS.APPROVED ? `<div class="card"><h2 class="card-title">المهام الطارئة</h2><p class="hint" style="margin:-10px 0 12px">مهمة خارج ساعات الأيام: تضاف قبل موعدها ولو في نفس اليوم، بمبرر، وتعتمدها الإدارة قبل أن تُحتسب.</p>
         ${c.staff ? `<div class="pj-actions"><button class="btn btn-line btn-icon" type="button" data-act="task">${ic.plus}طلب مهمة طارئة</button></div>` : ""}
         <div class="task-list">${(G.tasks || []).map((t) => taskRow(t, c.admin && t.status === TS.PENDING)).join("") || '<p class="empty">لا توجد مهام طارئة</p>'}</div></div>` : ""}
     </div>`;
     $("#view").onclick = onProjectClick;
+    if ($("#attSheet")) loadSheet(SHEET_DATE);
+  }
+  // ——— كشف الحضور اليومي (مدير المشروع ونائبه) ———
+  let SHEET_DATE = "", SH = null;
+  const ATT_CLS = { "مكتمل": "ok", "حاضر الآن": "wait", "بانتظار تأكيد المدير": "bad", "غائب": "bad" };
+  async function loadSheet(date) {
+    const box = $("#attSheet"); if (!box) return;
+    try { SH = await A.call("attSheet", { projectId: G.project.id, date: date || "" }); } catch (e) { box.innerHTML = `<h2 class="card-title">كشف الحضور</h2><p class="hint">${esc(e.message)}</p>`; return; }
+    SHEET_DATE = SH.date;
+    const days = SH.days, i = days.indexOf(SH.date);
+    const prev = i > 0 ? days[i - 1] : days.filter((d) => d < SH.date).pop(), next = i >= 0 && i < days.length - 1 ? days[i + 1] : days.find((d) => d > SH.date);
+    const rows = SH.rows.map((x) => {
+      const s = x.session, r = s.row, cls = r ? ATT_CLS[r.status] || "" : "";
+      const info = r ? [r.inAt ? "حضر " + T.fmtTime(String(r.inAt).slice(11, 16)) : "", r.outAt ? "خرج " + T.fmtTime(String(r.outAt).slice(11, 16)) : "", r.midAt ? "أكّد المنتصف" : "", r.method, r.note].filter(Boolean).map(esc).join(" — ") : (SH.date < SH.today || (SH.date === SH.today && Date.now() > s.closesAt) ? "لم يسجل حضورا" : "لم يبدأ التحضير");
+      return `<div class="sheet-row"><div><strong>${esc(x.name)}</strong> <small style="display:inline">— ${esc(x.roleTitle || "")}${s.kind === "task" ? " — مهمة: " + esc(s.title) : ""}</small>
+        <small>من ${esc(T.fmtTime(s.from))} إلى ${esc(T.fmtTime(s.to))} (${toAr(s.hours)} س) — ${info}</small></div>
+        <div class="sheet-acts">${r ? `<span class="st-chip ${cls}">${esc(r.status)}${r.hours ? "، " + toAr(r.hours) + " س" : ""}</span>` : ""}
+        ${SH.editable && G.can.staff ? `<button class="btn btn-ok btn-sm" type="button" data-man="${esc(x.regId)}" data-task="${esc(s.taskId)}" data-p="1">${r && r.status === "بانتظار تأكيد المدير" ? "تأكيد الحضور" : "حاضر"}</button><button class="btn btn-ghost btn-sm" type="button" data-man="${esc(x.regId)}" data-task="${esc(s.taskId)}" data-p="0">غائب</button><button class="btn btn-ghost btn-sm" type="button" data-man="${esc(x.regId)}" data-task="${esc(s.taskId)}" data-p="custom">وقت آخر</button>` : ""}</div></div>`;
+    }).join("");
+    box.innerHTML = `<h2 class="card-title">كشف الحضور</h2>
+      <div class="pj-actions" style="align-items:center">${prev ? `<button class="btn btn-ghost btn-sm" type="button" data-sd="${prev}">→ ${esc(T.fmtDate(prev))}</button>` : ""}
+        <input class="input" type="date" id="shDate" value="${esc(SH.date)}" style="max-width:180px">${next ? `<button class="btn btn-ghost btn-sm" type="button" data-sd="${next}">${esc(T.fmtDate(next))} ←</button>` : ""}
+        <span class="grow"></span><small class="hint">الدورة ${esc(T.fmtDate(SH.cycle.start))} — ${esc(T.fmtDate(SH.cycle.end))}، والسقف ${toAr(SH.cap)} ساعة لكل متطوع</small></div>
+      <div class="task-list">${rows || `<p class="empty">${days.includes(SH.date) ? "لا يوجد متطوعون معتمدون" : "لا يوجد دوام في هذا اليوم"}</p>`}</div>
+      ${!SH.editable && SH.rows.length ? `<p class="hint" style="margin-top:10px">${SH.date > SH.today ? "التحضير اليدوي متاح في يوم الدوام أو بعده." : "اعتُمد مسير هذه الفترة، فلا يعدل حضورها."}</p>` : ""}`;
+    $("#shDate").onchange = (e) => loadSheet(e.target.value);
+    box.onclick = (e) => {
+      e.stopPropagation();
+      const d = e.target.closest("[data-sd]"); if (d) { loadSheet(d.dataset.sd); return; }
+      const m = e.target.closest("[data-man]"); if (m) manualAtt(m);
+    };
+  }
+  function manualAtt(b) {
+    const x = SH.rows.find((r) => r.regId === b.dataset.man && (r.session.taskId || "") === (b.dataset.task || "")); if (!x) return;
+    const s = x.session, self = s.row && s.row.method === "ذاتي", p = b.dataset.p;
+    const send = async (body, btn) => {
+      btn.disabled = true;
+      try { const r = await A.call("attManual", Object.assign({ regId: x.regId, date: SH.date, taskId: s.taskId || "" }, body)); A.closeModal(); K.toast(r.status === "غائب" ? "سُجّل غائبا" : `سُجّل حاضرا: ${toAr(r.hours)} ساعة`, 3500); loadSheet(SH.date); }
+      catch (e) { K.toast(e.message, 5000); btn.disabled = false; }
+    };
+    if (p !== "custom" && !self) { send({ present: p === "1" }, b); return; }
+    A.modal(p === "custom" ? "حضور بوقت آخر" : p === "1" ? "تأكيد الحضور" : "تسجيل غياب", `<p style="margin:0 0 12px;color:var(--ink-2)">${esc(x.name)} — ${esc(T.fmtDate(SH.date))}، الموعد من ${esc(T.fmtTime(s.from))} إلى ${esc(T.fmtTime(s.to))}</p>
+      ${p !== "0" ? `<div class="grid grid-2">${A.fld("mnFrom", "من", `<input class="input" id="mnFrom" type="time" value="${esc(s.from)}">`)}${A.fld("mnTo", "إلى", `<input class="input" id="mnTo" type="time" value="${esc(s.to)}">`)}</div>` : ""}
+      ${A.fld("mnNote", self ? "سبب التعديل (مطلوب لتعديل التحضير الذاتي)" : "ملاحظة", '<textarea class="textarea" id="mnNote" style="min-height:80px"></textarea>')}
+      <p class="hint">تُحتسب الساعات داخل الموعد المجدول فقط، بربع الساعة، وضمن سقف غراس الشهري.</p>`,
+      `<button class="btn btn-ghost" type="button" data-close>إلغاء</button><span class="grow"></span><button class="btn btn-primary" type="button" id="mnGo">حفظ</button>`);
+    $("#mnGo").onclick = (e) => send({ present: p !== "0", from: $("#mnFrom") ? $("#mnFrom").value : "", to: $("#mnTo") ? $("#mnTo").value : "", note: $("#mnNote").value.trim() }, e.currentTarget);
   }
   function regSummary() {
     const regs = G.regs || [], n = (s) => regs.filter((r) => r.status === s).length;

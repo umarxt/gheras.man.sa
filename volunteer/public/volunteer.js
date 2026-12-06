@@ -534,12 +534,15 @@
   }
 
   // ===================== صفحة المتابعة =====================
-  async function openStatus(token) {
+  async function openStatus(token, quiet) {
+    const host = $("#statusHost");
+    const keepY = quiet ? window.scrollY : 0;
+    if (!quiet) {
     show("screenStatus");
     $("#topbarTitle").textContent = "متابعة التسجيل";
     $("#progressFill").style.width = "0";
-    const host = $("#statusHost");
     host.innerHTML = `<div class="wrap step"><div class="step-hero"><div><p class="eyebrow">متابعة التسجيل</p><h1>لحظة…</h1><p class="lead">نجيب حالة تسجيلك</p></div></div></div>`;
+    }
     let d;
     try { d = await T.call("status", { token }); }
     catch (e) {
@@ -575,6 +578,7 @@
     host.innerHTML = `<div class="wrap step">
       <div class="step-hero"><div><p class="eyebrow">متابعة التسجيل — <bdi dir="ltr">${esc(r.regId)}</bdi></p><h1>${esc(r.programName)}</h1><p class="lead"><span class="st" data-s="${esc(st)}">${esc(st)}</span></p></div></div>
       <div class="band" aria-hidden="true"></div>
+      ${proj ? todayHtml(d) : ""}
       <div class="card"><ol class="timeline">${tl.map((x, i) => `<li class="${x[0]}"><span class="dot">${dot(x[0], i)}</span><span class="t">${esc(x[1])}<small>${esc(x[2] || "")}</small></span></li>`).join("")}</ol></div>
       ${action}
       ${proj ? portalHtml(d) : ""}
@@ -589,6 +593,7 @@
     };
     if ($("#dlFinal")) $("#dlFinal").onclick = (e) => dl("final", e.currentTarget);
     if (proj) bindPortal(token, d);
+    if (quiet) window.scrollTo(0, keepY);
     if ($("#editBtn")) $("#editBtn").onclick = () => startEdit(token, d);
     const resend = async (phone, b) => {
       const t = b.textContent; b.disabled = true; b.textContent = "جار الإرسال…";
@@ -617,6 +622,45 @@
   // ===================== بوابة المتطوع (للمشاريع) =====================
   const PROT_CLS = { "مستوفى": "ok", "بانتظار التحقق": "wait", "مرفوض": "bad", "منتهي": "bad", "غير مستوفى": "" };
   const dayName = (iso) => T.DAYS[new Date(iso + "T12:00:00").getDay()];
+  // ——— الحضور اليوم ———
+  const hm = (ms) => { const x = new Date(ms + 3 * 3600e3); return T.fmtTime(String(x.getUTCHours()).padStart(2, "0") + ":" + String(x.getUTCMinutes()).padStart(2, "0")); };
+  function todayHtml(d) {
+    const list = d.today || [];
+    if (!list.length) return "";
+    const t = d.nowMs || Date.now();
+    const rows = list.map((x) => {
+      const r = x.row, name = x.kind === "task" ? `مهمة: ${esc(x.title)}` : "دوام اليوم";
+      let state = "", btn = "";
+      if (x.can === "in") { state = `التحضير مفتوح حتى ${hm(x.closesAt)}`; btn = `<button class="btn btn-ok btn-lg att-btn" type="button" data-att="in">سجّل حضوري</button>`; }
+      else if (x.can === "mid") { state = `أكّد وجودك قبل ${hm(x.midTo)}`; btn = `<button class="btn btn-primary btn-lg att-btn" type="button" data-att="mid">أنا موجود</button>`; }
+      else if (x.can === "out") { state = t >= x.endAt ? `انتهى الدوام. سجّل خروجك قبل ${hm(x.graceUntil)}` : `حاضر منذ ${esc(T.fmtTime(String(r.inAt).slice(11, 16)))}. ينتهي الدوام ${hm(x.endAt)}${x.midCheck && !r.midAt ? `، وتأكيد المنتصف ${hm(x.midFrom)}` : ""}`; btn = `<button class="btn ${t >= x.endAt ? "btn-primary" : "btn-line"} btn-lg att-btn" type="button" data-att="out" data-early="${t < x.endAt ? 1 : ""}">سجّل خروجي</button>`; }
+      else if (!r && t < x.opensAt) state = `يفتح التحضير ${hm(x.opensAt)}`;
+      else if (!r) state = "فاتت مهلة التحضير. تواصل مع مدير المشروع";
+      else state = `${esc(r.status)}${r.hours ? ` — ${T.arCount(r.hours, T.W_HOUR)}` : ""}${r.note ? ` — ${esc(r.note)}` : ""}`;
+      return `<div class="att-row"><div><strong>${name}</strong><small>من ${esc(T.fmtTime(x.from))} إلى ${esc(T.fmtTime(x.to))}</small><p class="att-state">${state}</p></div>${btn}</div>`;
+    }).join("");
+    return `<div class="card att-card" id="attCard"><h2 class="card-title">الحضور اليوم</h2>${rows}
+      <p class="hint" style="margin-top:10px">التحضير من داخل الموقع فقط${d.geo && d.geo.label ? ` (${esc(d.geo.label)})` : ""}، من ٢٠ دقيقة قبل الموعد إلى ١٠ دقائق بعده. وتُحتسب الساعات من الموعد المجدول.${d.simGeo ? " <b>بيئة الاختبار: الموقع محاكى.</b>" : ""}</p></div>`;
+  }
+  function getPos() {
+    return new Promise((res, rej) => {
+      if (!navigator.geolocation) { rej(new Error("جهازك لا يدعم تحديد الموقع")); return; }
+      navigator.geolocation.getCurrentPosition((p) => res({ lat: p.coords.latitude, lng: p.coords.longitude, acc: p.coords.accuracy }),
+        (e) => rej(new Error(e.code === 1 ? "اسمح للمتصفح باستخدام موقعك، فالتحضير من داخل الموقع فقط" : "ما قدرنا نحدد موقعك، حاول مرة أخرى")), { enableHighAccuracy: true, timeout: 15000, maximumAge: 0 });
+    });
+  }
+  async function attAction(token, kind, b, d) {
+    if (kind === "out" && b.dataset.early && !confirm("الدوام ما انتهى بعد. تسجيل الخروج الآن ينقص ساعاتك المحتسبة. متأكد؟")) return;
+    const t0 = b.textContent; b.disabled = true; b.textContent = "نحدد موقعك…";
+    try {
+      let pos = {};
+      if (!d.simGeo) pos = await getPos();
+      b.textContent = "جار التسجيل…";
+      const r = await T.call(kind === "in" ? "attIn" : kind === "out" ? "attOut" : "attMid", Object.assign({ token }, pos));
+      K.toast(kind === "in" ? "سُجّل حضورك، يعطيك العافية" : kind === "mid" ? "أكّدنا وجودك" : r.status === "مكتمل" ? `سُجّل خروجك: ${T.arCount(r.hours, T.W_HOUR)}` : "سُجّل خروجك، ويراجعه مدير المشروع", 4000);
+      openStatus(token);
+    } catch (x) { K.toast(x.message, 6000); b.disabled = false; b.textContent = t0; }
+  }
   function portalHtml(d) {
     const r = d.role, out = [];
     if (r) out.push(`<div class="card"><h2 class="card-title">دورك: ${esc(r.title)}</h2>${r.tasks ? `<p style="margin:-6px 0 12px;color:var(--ink-2)">${esc(r.tasks)}</p>` : ""}${roleFacts(Object.assign({}, r, { left: null }))}
@@ -647,8 +691,11 @@
     if (d.tasks && d.tasks.length) out.push(`<div class="card"><h2 class="card-title">مهام إضافية معتمدة لك</h2><ul class="sess-list">${d.tasks.map((t) => `<li><span class="sess-d"><b>${esc(t.title)}</b><small>${esc(T.fmtDate(t.date))}</small></span><span class="sess-t">من ${esc(T.fmtTime(t.timeFrom))} إلى ${esc(T.fmtTime(t.timeTo))}</span><span class="sess-h">${T.arCount(t.hours, T.W_HOUR)}</span></li>`).join("")}</ul></div>`);
     return out.join("");
   }
+  let attTimer = null;
   function bindPortal(token, d) {
     const host = $("#statusHost");
+    clearTimeout(attTimer);
+    if ((d.today || []).some((x) => !x.row || x.row.status === "حاضر الآن")) attTimer = setTimeout(() => { if (!$("#screenStatus").hidden && $("#attCard") && !document.hidden) openStatus(token, true); }, 60000);
     host.onchange = async (e) => {
       const f = e.target;
       if (f.dataset.ack) { const b = $(`[data-ackbox="${f.dataset.ack}"]`); if (b) b.classList.toggle("checked", f.checked); return; }
@@ -672,6 +719,8 @@
         catch (x) { K.toast(x.message, 4200); b.disabled = false; }
         return;
       }
+      const ab = e.target.closest("[data-att]");
+      if (ab) { attAction(token, ab.dataset.att, ab, d); return; }
       if (e.target.closest("#certBtn")) location.href = "certificate.html#t=" + encodeURIComponent(token);
     };
   }

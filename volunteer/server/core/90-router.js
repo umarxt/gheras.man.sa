@@ -75,16 +75,29 @@ function* cronTick(only) {
 function testOnly() { if (!isTest()) fail('هذه العملية في بيئة الاختبار فقط'); }
 function* apiSimGet() {
   testOnly();
-  return { env: ENV, now: now(), nowMs: nowMs(), sim: SIM || null, jobs: JOBS.map(function (j) { return { name: j.name, label: j.label || j.name }; }) };
+  const geos = (yield* allPrograms()).filter(function (p) { return p.kind === 'project' && p.geo && p.projStatus !== PROJECT.CLOSED; })
+    .map(function (p) { return { name: p.name, lat: Number(p.geo.lat), lng: Number(p.geo.lng), radius: num(p.geo.radius), label: p.geo.label || '' }; });
+  return { env: ENV, now: now(), nowMs: nowMs(), sim: SIM || null, geos: geos, jobs: JOBS.map(function (j) { return { name: j.name, label: j.label || j.name }; }) };
 }
 function* apiSimSet(p) {
   testOnly();
   const real = yield Sys.realNow();
   if (p.reset) { yield KV.set('SIM', ''); SIM = null; NOW_MS = real; return { now: now() }; }
-  let base = NOW_MS;
-  if (p.date) { base = toMs(p.date, p.time || '09:00'); if (isNaN(base)) fail('التاريخ غير صحيح'); }
-  if (p.addMinutes) base += Number(p.addMinutes) * 60000;
-  const o = { base: base, setAt: real, frozen: !!p.frozen };
+  const o = Object.assign({}, SIM || {});
+  // الموقع المحاكى (يحل محل موقع الجهاز في التحضير)
+  if (p.clearGeo) { delete o.lat; delete o.lng; }
+  if (p.lat != null && p.lng != null) {
+    const lat = Number(p.lat), lng = Number(p.lng);
+    if (!isFinite(lat) || !isFinite(lng) || Math.abs(lat) > 90 || Math.abs(lng) > 180) fail('الإحداثيات غير صحيحة');
+    o.lat = lat; o.lng = lng;
+  }
+  if (p.date || p.addMinutes || p.frozen != null) {
+    let base = NOW_MS;
+    if (p.date) { base = toMs(p.date, p.time || '09:00'); if (isNaN(base)) fail('التاريخ غير صحيح'); }
+    if (p.addMinutes) base += Number(p.addMinutes) * 60000;
+    o.base = base; o.setAt = real; o.frozen = !!p.frozen;
+  }
+  if (p.realTime) { delete o.base; delete o.setAt; delete o.frozen; }
   yield KV.set('SIM', JSON.stringify(o));
   SIM = o; NOW_MS = simNow(real);
   return { now: now(), sim: o };

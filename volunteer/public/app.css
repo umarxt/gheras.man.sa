@@ -570,3 +570,30 @@ body.stage-mode .mode-pill { color: rgba(255, 255, 255, .8); }
 .task-row small { display: block; color: var(--muted); font-size: 13px; margin-top: 3px; }
 .task-end { display: flex; flex-direction: column; align-items: flex-end; gap: 6px; flex: none; }
 @media (max-width: 560px) { .task-row { flex-direction: column; } .task-end { flex-direction: row; align-items: center; } }
+
+/* ——— الحضور (الجزء الثالث) ——— */
+.att-card { border: 1.5px solid rgba(39, 181, 193, .35); }
+.att-row { display: flex; justify-content: space-between; align-items: center; gap: 14px; padding: 12px 0; border-bottom: 1px solid var(--line-soft); }
+.att-row:last-of-type { border-bottom: 0; }
+.att-row strong { font-weight: 500; }
+.att-row small { display: block; color: var(--muted); font-size: 13px; }
+.att-state { margin: 6px 0 0; color: var(--ink-2); font-size: 15px; }
+.att-btn { flex: none; min-width: 150px; }
+@media (max-width: 560px) { .att-row { flex-direction: column; align-items: stretch; } .att-btn { width: 100%; } }
+.sheet-row { display: grid; grid-template-columns: 1fr auto; gap: 8px 14px; align-items: center; padding: 12px 16px; border-radius: var(--radius-md); background: var(--well); }
+.sheet-row strong { font-weight: 500; }
+.sheet-row small { display: block; color: var(--muted); font-size: 13px; margin-top: 2px; }
+.sheet-acts { display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
+@media (max-width: 560px) { .sheet-row { grid-template-columns: 1fr; } .sheet-acts { justify-content: flex-start; } }
+/* لوحة المحاكاة (بيئة الاختبار فقط) */
+.sim-fab { position: fixed; inset-inline-start: 14px; bottom: 14px; z-index: 90; border: 0; border-radius: 999px; padding: 10px 16px; background: #E8A33D; color: #241400; font: inherit; font-size: 14px; box-shadow: 0 6px 20px rgba(0, 0, 0, .2); cursor: pointer; }
+.sim-panel { position: fixed; inset-inline-start: 14px; bottom: 64px; z-index: 91; width: min(380px, calc(100vw - 28px)); max-height: 76vh; overflow: auto; padding: 16px; border-radius: 18px; background: var(--surface); color: var(--ink); box-shadow: 0 16px 50px rgba(0, 0, 0, .28); border: 2px solid #E8A33D; font-size: 14px; }
+.sim-panel h3 { margin: 0 0 6px; font-size: 16px; font-weight: 500; }
+.sim-panel h4 { margin: 14px 0 6px; font-size: 13px; color: var(--muted); font-weight: 500; }
+.sim-panel .row { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+.sim-panel input, .sim-panel select { font: inherit; font-size: 14px; padding: 6px 8px; border-radius: 8px; border: 1px solid var(--line-soft); background: var(--well); color: var(--ink); }
+.sim-panel button { font: inherit; font-size: 13px; padding: 6px 10px; border-radius: 8px; border: 0; background: var(--chip); color: var(--ink); cursor: pointer; }
+.sim-panel button.go { background: #E8A33D; color: #241400; }
+.sim-panel .now { font-size: 15px; color: var(--ink); }
+.sim-panel .ob { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.sim-panel .ob li { padding: 6px 8px; border-radius: 8px; background: var(--well); font-size: 12px; line-height: 1.6; word-break: break-word; }

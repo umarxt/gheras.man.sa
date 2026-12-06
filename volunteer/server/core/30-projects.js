@@ -157,7 +157,10 @@ function* apiProjectSave(p) {
     if (!canEditProject(who, cur)) {
       // بعد طلب التنفيذ: النطاق الجغرافي وتأكيد المنتصف فقط (والباقي عبر الإدارة)
       if (cur.projStatus === PROJECT.SUBMITTED) fail('المشروع بانتظار التعميد، ولا يعدّل حتى يُعمّد أو يُعاد');
-      row.geo = JSON.stringify(cleanGeo(x.geo)); row.midCheck = x.midCheck ? YES : NO; row.updated = now();
+      // الحقل الغائب لا يُمسح: يتغير ما أُرسل فقط
+      if ('geo' in x) row.geo = JSON.stringify(cleanGeo(x.geo));
+      if ('midCheck' in x) row.midCheck = x.midCheck ? YES : NO;
+      row.updated = now();
       yield DB.update('programs', row);
       yield* audit(who.name, 'تعديل نطاق المشروع', row.id, row.name);
       return { id: row.id, limited: true };

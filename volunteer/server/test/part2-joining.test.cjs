@@ -2,27 +2,7 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert');
-const { host, person, PNG } = require('./helpers.cjs');
-
-// مشروع معمّد بدورين (أحدهما مع الأطفال) ومشرف وختم للاعتماد
-function approvedProject(t) {
-  t.admin('saveStaff', { staff: { name: 'خالد سعد العتيبي', phone: '0551111111', roles: ['pm'] } });
-  const pmSess = t.login('0551111111');
-  const pm = t.as(pmSess);
-  const pr = pm('projectSave', { project: {
-    name: 'مخيم غراس الشتوي', desc: 'مخيم', location: 'الرياض', startDate: '2027-01-03', endDate: '2027-01-14', gherasProgram: 'لبنات', size: 'كبرى',
-    schedule: [{ day: 0, from: '16:00', hours: 4 }, { day: 3, from: '14:00', hours: 8 }],
-    platform: { mainField: 'تعليمي', subField: 'تعليم الأطفال' },
-    roles: [{ title: 'ميسّر', count: 2, tasks: 'تيسير الأنشطة', transport: 30, meal: 20, hourRate: 25, childContact: true },
-      { title: 'منسق', count: 3, tasks: 'تجهيزات', transport: 30, hourRate: 20, childContact: false }]
-  } });
-  pm('projectSubmit', { id: pr.id });
-  const code = t.admin('projectDecide', { id: pr.id, decision: 'approve' }).inviteLink.split('#j=')[1];
-  t.admin('saveSupervisor', { supervisor: { name: 'مشرف أول', title: 'مدير البرامج', code: '4321', signature: PNG } });
-  t.admin('saveSettings', { stamp: PNG });
-  const sup = t.admin('adminLoad').supervisors[0];
-  return { id: pr.id, code, pm, pmSess, sup };
-}
+const { host, person, PNG, approvedProject } = require('./helpers.cjs');
 
 test('رابط الدعوة يعرض الأدوار وتكاليفها، والتسجيل بالدور، وولي الأمر للقاصر', () => {
   const t = host();
