@@ -20,3 +20,6 @@ volunteer/server/dist/
 
 # صفحة المراجعة (مولّدة)
 volunteer/.review/
+
+# نسخة Cloudflare المولّدة
+volunteer/.cf/

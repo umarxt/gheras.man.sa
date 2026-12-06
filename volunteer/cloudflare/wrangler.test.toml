@@ -1,0 +1,25 @@
+# نسخة الاختبار المؤقتة على workers.dev (بيانات وهمية، بلا نطاق).
+# لا تعدّل .cf/wrangler.toml: يولَّد من هذا الملف بـ  node server/build-cf.mjs --env test --db <id>
+name = "gheras-test"
+main = "index.js"
+compatibility_date = "2026-11-01"
+workers_dev = true
+preview_urls = false
+
+# يشغّل العامل قرب قاعدة D1 (أسرع حين يكثر الطلب على القاعدة)
+[placement]
+mode = "smart"
+
+[vars]
+ENV = "test"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "gheras-test"
+database_id = "__D1_ID__"
+
+[triggers]
+crons = ["*/5 * * * *"]
+
+[observability]
+enabled = true
