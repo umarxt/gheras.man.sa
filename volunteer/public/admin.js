@@ -976,9 +976,47 @@
   }
 
   // ===================== الإعدادات =====================
+  // إعدادات المرحلة الثانية (الحضور والسقف والمسير ومراكز التكلفة ونماذج الواتساب)
+  const P2_NUM = [
+    ["الساعات والدورة", [["monthlyCap", "سقف الساعات في الدورة لغراس كلها", 1, 744, "ساعة"], ["cycleStartDay", "يوم بداية الدورة", 1, 28, "من الشهر"]]],
+    ["الحضور", [["checkInBefore", "يفتح التحضير قبل الموعد بـ", 0, 120, "دقيقة"], ["checkInAfter", "ويغلق بعد الموعد بـ", 0, 120, "دقيقة"],
+      ["checkoutGrace", "مهلة تسجيل الخروج بعد نهاية الدوام", 0, 120, "دقيقة"], ["midWindow", "مهلة تأكيد منتصف الدوام", 5, 120, "دقيقة"],
+      ["geoTolerance", "سماحية دقة الموقع", 0, 500, "متر"]]],
+    ["المسير", [["payrollOpenHour", "ساعة تنبيه فتح المسير يوم بداية الدورة", 0, 23, "من ٠ إلى ٢٣"], ["lateAlertDay", "يوم تنبيه المتأخر في التعميد", 1, 28, "من الشهر"],
+      ["payoutDay", "يوم الصرف (والتنبيه قبله بيوم)", 1, 28, "من الشهر"]]],
+    ["عام", [["minorAge", "يلزم توقيع ولي الأمر لمن عمره أقل من", 10, 21, "سنة"], ["weeklyHour", "ساعة التقرير الأسبوعي", 0, 23, "من ٠ إلى ٢٣"]]]
+  ];
+  function p2Card(st) {
+    const s = st.phase2 || {}, tpls = st.templates || [], ok = s.waApproved || [];
+    const days = ["الأحد", "الاثنين", "الثلاثاء", "الأربعاء", "الخميس", "الجمعة", "السبت"];
+    const num = ([k, label, lo, hi, unit]) => fld("p2_" + k, label, `<div class="unit-in">${inp("p2_" + k, s[k] == null ? "" : String(s[k]), `inputmode="numeric" dir="ltr"`)}<span>${unit}</span></div>`);
+    const extra = (title) => title === "الساعات والدورة"
+      ? fld("p2_capPeriod", "فترة السقف", `<select class="select" id="p2_capPeriod"><option value="cycle" ${s.capPeriod !== "month" ? "selected" : ""}>دورة المسير</option><option value="month" ${s.capPeriod === "month" ? "selected" : ""}>الشهر الميلادي</option></select>`)
+      : title === "عام" ? fld("p2_weeklyDay", "يوم التقرير الأسبوعي", `<select class="select" id="p2_weeklyDay">${days.map((d, i) => `<option value="${i}" ${Number(s.weeklyDay) === i ? "selected" : ""}>${d}</option>`).join("")}</select>`) : "";
+    return `<div class="card"><h2 class="card-title">تشغيل المشاريع والمسير</h2><p class="hint" style="margin:-10px 0 14px">تسري على كل المشاريع من لحظة الحفظ.</p>
+      ${P2_NUM.map(([title, list]) => `<h3 class="p2-h">${title}</h3><div class="grid grid-2">${list.map(num).join("")}${extra(title)}</div>`).join("")}
+      <h3 class="p2-h">مراكز التكلفة (برامج غراس)</h3>${fld("p2_programs", "برنامج في كل سطر، بترتيب أعمدة «توزيع مراكز التكلفة» في كشف المكافآت", `<textarea class="input" id="p2_programs" rows="5">${esc((s.gherasPrograms || []).join("\n"))}</textarea>`)}
+      <h3 class="p2-h">نماذج الواتساب المعتمدة</h3><p class="hint" style="margin:-4px 0 10px">فعّل النموذج بعد أن تعتمده Meta. وما لم يُفعّل يصل نصه بالبريد.</p>
+      <div class="p2-tpls">${tpls.map((t) => `<label class="p2-check"><input type="checkbox" data-p2wa="${esc(t.key)}" ${ok.indexOf(t.key) >= 0 ? "checked" : ""}><span><b dir="ltr">${esc(t.key)}</b><small>${esc(t.text)}…</small></span></label>`).join("")}</div>
+      ${st.env === "test" ? `<h3 class="p2-h">بيئة الاختبار</h3><label class="p2-check"><input type="checkbox" id="p2_real" ${s.testRealSend ? "checked" : ""}><span>إرسال الرسائل فعليا <small>الافتراضي: تُحاكى في سجل الرسائل ولا تُرسل</small></span></label>` : ""}</div>`;
+  }
+  function p2Read() {
+    const o = {};
+    for (const [, list] of P2_NUM) for (const [k, label, lo, hi] of list) {
+      const el = document.getElementById("p2_" + k), v = Number(T.toEn(el.value).trim());
+      if (!Number.isInteger(v) || v < lo || v > hi) { K.toast(`${label}: رقم صحيح من ${toAr(lo)} إلى ${toAr(hi)}`); el.focus(); return null; }
+      o[k] = v;
+    }
+    o.capPeriod = document.getElementById("p2_capPeriod").value; o.weeklyDay = Number(document.getElementById("p2_weeklyDay").value);
+    o.gherasPrograms = document.getElementById("p2_programs").value.split("\n").map((x) => x.trim()).filter(Boolean);
+    if (!o.gherasPrograms.length) { K.toast("أضف برنامجا واحدا على الأقل في مراكز التكلفة"); return null; }
+    o.waApproved = Array.from(document.querySelectorAll("[data-p2wa]")).filter((x) => x.checked).map((x) => x.dataset.p2wa);
+    const real = document.getElementById("p2_real"); if (real) o.testRealSend = real.checked;
+    return o;
+  }
   function viewSettings() {
     const st = D.settings || {}, wa = st.wa || {};
-    $("#view").innerHTML = `<div class="wrap step">${hero("لوحة الإدارة", "الإعدادات", "ختم الجمعية، وبريد التنبيهات، ورمز الدخول")}
+    $("#view").innerHTML = `<div class="wrap step">${hero("لوحة الإدارة", "الإعدادات", "ختم الجمعية، والتنبيهات، وتشغيل المشاريع والمسير، ورمز الدخول")}
       <div class="card"><h2 class="card-title">ختم الجمعية</h2><div class="img-pick"><span class="sig-thumb" id="stampBox" style="height:120px;min-width:120px">${st.stamp ? `<img src="${esc(st.stamp)}" alt="الختم" style="max-height:108px">` : st.hasStamp ? "<em>مرفوع</em>" : "<em>لم يُرفع</em>"}</span><div><label class="btn btn-line btn-sm">ارفع صورة الختم<input type="file" id="stampFile" accept="image/*" hidden></label><p class="hint" style="margin-top:8px">صورة واضحة للختم على خلفية بيضاء، ونشيل البياض تلقائيا.</p></div></div></div>
       <div class="card"><h2 class="card-title">بريد التنبيهات</h2>${fld("alertEmail", "يوصله تنبيه عند كل تسجيل جديد، ورفع وثيقة صاحب العمل، وإعادة الإرسال بعد التعديل", inp("alertEmail", st.alertEmail, 'type="email" dir="ltr"'))}</div>
       <div class="card"><h2 class="card-title">رمز موظف منصة التطوع</h2><p class="hint" style="margin:-10px 0 14px">رمز مستقل يفتح تبويب «منصة التطوع» فقط، بدون العقود والاعتماد والإعدادات. ${st.hasUploader ? "الرمز مضبوط." : "لم يُضبط بعد."}</p>${fld("upCode", "الرمز الجديد", inp("upCode", "", 'type="password" autocomplete="new-password" dir="ltr"'), "٦ خانات على الأقل. اتركه فارغا لإبقاء الحالي.")}</div>
@@ -989,6 +1027,7 @@
         <p class="hint">نص القالب: السلام عليكم، طلب منك {{1}} التوقيع على ميثاق التطوع في {{2}} لدى جمعية غراس لتنمية الطفل. للاطلاع والتوقيع: {{3}}</p>
         ${wa.ready ? '<div class="row-actions"><input class="input" id="waTestTo" dir="ltr" inputmode="tel" maxlength="10" placeholder="05xxxxxxxx" style="max-width:200px"><button class="btn btn-line btn-sm" type="button" id="waTest">رسالة تجربة</button></div>' : ""}
       </div></div>
+      ${p2Card(st)}
       <div class="card"><h2 class="card-title">رمز دخول اللوحة</h2><div class="grid grid-2">${fld("nc1", "الرمز الجديد", inp("nc1", "", 'type="password" autocomplete="new-password" dir="ltr"'))}${fld("nc2", "أعد كتابته", inp("nc2", "", 'type="password" autocomplete="new-password" dir="ltr"'))}</div><p class="hint" style="margin-top:8px">اتركه فارغا إذا ما تبي تغيّره.</p></div>
       <div class="row-actions"><button class="btn btn-primary" type="button" id="setSave">حفظ الإعدادات</button><span style="flex:1"></span><button class="btn btn-ghost" type="button" id="logout">تسجيل الخروج</button></div></div>`;
     let stamp = "";
@@ -1010,7 +1049,8 @@
       if (a || b) { if (a !== b) { K.toast("الرمزان غير متطابقين"); return; } if (a.length < 6) { K.toast("رمز الدخول ٦ خانات على الأقل"); return; } }
       e.target.disabled = true;
       try {
-        await call("saveSettings", { alertEmail: em, stamp, newAdminCode: a, uploaderCode: up, wa: waOut });
+        const phase2 = p2Read(); if (!phase2) { e.target.disabled = false; return; }
+        await call("saveSettings", { alertEmail: em, stamp, newAdminCode: a, uploaderCode: up, wa: waOut, phase2 });
         if (a) { CODE = a; try { sessionStorage.setItem(SK, a); } catch (x) {} }
         await reload(); viewSettings(); K.toast("حُفظت الإعدادات");
       } catch (x) { K.toast(x.message); e.target.disabled = false; }

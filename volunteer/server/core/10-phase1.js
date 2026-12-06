@@ -404,7 +404,7 @@ function* apiAdminLoad(p) {
     supervisors: sups.map(function (s) { return { id: s.id, name: s.name, title: s.title, hasSignature: !!s.signatureId }; }),
     settings: { alertEmail: yield* alertEmail(), hasStamp: !!stampId, stamp: stampId ? yield* dataUrl(stampId) : '', hasUploader: !!(yield KV.get('UPLOADER_HASH')),
       wa: { phoneNumberId: w.phoneNumberId, template: w.template, lang: w.lang, url: w.url, hasKey: !!w.apiKey, ready: !!(w.apiKey && w.phoneNumberId) },
-      phase2: yield* settings(), env: ENV },
+      phase2: yield* settings(), templates: Object.keys(MSG).map(function (k) { return { key: k, cat: MSG[k].cat, text: MSG[k].text.slice(0, 90) }; }), env: ENV },
     regs: regs.reverse().map(lightReg)
   };
 }
