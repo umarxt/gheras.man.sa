@@ -23,7 +23,7 @@
   }
   function draw() {
     const c = D.cycle, sm = D.summary, me = A.me();
-    const opts = D.cycles.map((x) => `<option value="${esc(x.id)}" ${x.id === c.id ? "selected" : ""}>${esc(x.title)} — ${esc(x.status)}</option>`);
+    const opts = D.cycles.map((x) => `<option value="${esc(x.id)}" ${x.id === c.id ? "selected" : ""}>${esc(toAr(x.title))} — ${esc(x.status)}</option>`);
     if (!D.cycles.some((x) => x.id === D.current)) opts.unshift(`<option value="${esc(D.current)}" ${D.current === c.id ? "selected" : ""}>الدورة الجارية (معاينة)</option>`);
     const byProj = {}; D.lines.forEach((l) => (byProj[l.projectId] = byProj[l.projectId] || []).push(l));
     const projCards = D.projects.map((p) => {
@@ -39,7 +39,7 @@
     const warn = D.canExport && D.warnings.length ? `<div class="note-box"><strong>قبل الصرف: بيانات ناقصة</strong>${D.warnings.map((w) => `${esc(w.name)} (${esc(w.issues.join("، "))})`).join("، ")}. تُستكمل من «ورقة Data» أو كود المتطوع.</div>` : "";
     const canOpen = A.isAdmin() && !c.opened && c.id !== D.current;
     const log = c.log.length ? `<details class="card pay-log"><summary>سجل الدورة (${toAr(c.log.length)})</summary><ul>${c.log.slice().reverse().map((x) => `<li><span>${A.fmtDT(x.at)}</span> ${esc(x.action)}${x.project ? " — " + esc(x.project) : ""}${x.by ? " — " + esc(x.by) : ""}${x.note ? `: ${esc(x.note)}` : ""}</li>`).join("")}</ul></details>` : "";
-    $("#view").innerHTML = `<div class="wrap step">${A.hero("المسير", "مسير المكافآت", `دورة ${esc(c.title)}: من ${esc(T.fmtDate(c.start))} إلى ${esc(T.fmtDate(c.end))}`, null)}
+    $("#view").innerHTML = `<div class="wrap step">${A.hero("المسير", "مسير المكافآت", `دورة ${esc(toAr(c.title))}: من ${esc(T.fmtDate(c.start))} إلى ${esc(T.fmtDate(c.end))}`, null)}
       <div class="pj-actions" style="align-items:center"><select class="select" id="payCycle" style="max-width:280px" aria-label="الدورة">${opts.join("")}</select><span class="grow"></span>
         ${canOpen ? '<button class="btn btn-line" type="button" id="payOpen">فتح الدورة</button>' : ""}
         ${D.canExport && c.opened ? `<button class="btn btn-primary btn-icon" type="button" id="payExport">${A.ic.down || ""}تصدير كشف المكافآت</button>` : ""}</div>
@@ -56,7 +56,7 @@
       ${log}</div>`;
     $("#payCycle").onchange = (e) => { FOCUS = ""; view(e.target.value); };
     if ($("#payOpen")) $("#payOpen").onclick = (e) => act(e.target, () => A.call("payrollOpen", { cycleId: c.id }), "فُتحت الدورة ووصلت روابط الاعتماد");
-    if ($("#payApprove")) $("#payApprove").onclick = (e) => A.confirmBox("اعتماد المسير", `تعتمد مسير دورة <strong>${esc(c.title)}</strong> بإجمالي ${money(sm.total)} لـ ${toAr(sm.people)} متطوع، فينتقل للمرحلة التالية.`, "اعتماد", () => act(e.target, () => A.call("payrollApprove", { cycleId: c.id }), "اعتُمد المسير وانتقل للمرحلة التالية"));
+    if ($("#payApprove")) $("#payApprove").onclick = (e) => A.confirmBox("اعتماد المسير", `تعتمد مسير دورة <strong>${esc(toAr(c.title))}</strong> بإجمالي ${money(sm.total)} لـ ${toAr(sm.people)} متطوع، فينتقل للمرحلة التالية.`, "اعتماد", () => act(e.target, () => A.call("payrollApprove", { cycleId: c.id }), "اعتُمد المسير وانتقل للمرحلة التالية"));
     if ($("#payExport")) $("#payExport").onclick = (e) => exportXlsx(e.currentTarget);
     $("#view").onclick = (e) => {
       const pa = e.target.closest("[data-pa]"), pr = e.target.closest("[data-pr]"), pt = e.target.closest("[data-pt]");
@@ -94,7 +94,7 @@
     b.disabled = false;
   }
 
-  A.addTab("payroll", "المسير", ["admin", "pm", "deputy", "programs", "exec", "finance"], () => view(), { adminIndex: 2 });
+  A.addTab("payroll", "المسير", ["admin", "pm", "deputy", "programs", "exec", "finance"], () => view(), { adminIndex: 3 });
   // من رسائل الاعتماد بضغطة: payroll|<الدورة>[:<المشروع>]
   A.open.payroll = (ref) => {
     const [cy, pj] = String(ref || "").split(":");

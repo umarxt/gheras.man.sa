@@ -505,7 +505,7 @@ body.stage-mode .mode-pill { color: rgba(255, 255, 255, .8); }
 @media (max-width: 520px) { .sched-row { grid-template-columns: 1fr 1fr; } .sched-row .toggle { grid-column: 1 / -1; } }
 .role-item .grid-3 { gap: 10px; }
 .pj-list { display: grid; gap: 12px; }
-.pj-card { display: grid; grid-template-columns: 64px 1fr auto; gap: 14px; align-items: center; text-align: start; width: 100%; padding: 14px 16px; border: 0; border-radius: var(--radius-lg, 18px); background: var(--surface); box-shadow: var(--knob); color: var(--ink); cursor: pointer; font: inherit; transition: transform .15s; }
+.pj-card { display: grid; grid-template-columns: 64px 1fr auto; gap: 14px; align-items: center; text-align: start; width: 100%; padding: 14px 16px; border: 0; border-radius: var(--radius-lg); background: var(--surface); box-shadow: var(--knob); color: var(--ink); cursor: pointer; font: inherit; transition: transform .15s; }
 .pj-card:hover { transform: translateY(-1px); }
 .pj-card .prog-img { width: 64px; height: 64px; }
 .pj-card h4 { margin: 0 0 6px; font-weight: 500; font-size: 17px; }
@@ -634,3 +634,35 @@ body.stage-mode .mode-pill { color: rgba(255, 255, 255, .8); }
   .pay-table td[data-l]::before { content: attr(data-l) ": "; color: var(--muted); font-size: 13px; }
   .pay-table td[data-l="المستحق"] { grid-column: 1 / -1; }
 }
+
+/* ——— اللوحة (الجزء الخامس) ——— */
+.dash-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; margin-bottom: 18px; }
+.dash-tile { padding: 16px; border-radius: var(--radius-lg); background: var(--surface); box-shadow: var(--raise); min-width: 0; }
+.dash-tile b { display: block; font-size: 30px; font-weight: 600; line-height: 1.2; color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.dash-tile span { display: block; font-size: 14px; color: var(--ink-2); margin-top: 2px; }
+.dash-tile small { display: block; font-size: 12.5px; color: var(--muted); margin-top: 4px; }
+.dash-pair { align-items: stretch; }
+.dash-pair .card { margin: 0; }
+.dash-bar { display: flex; gap: 2px; height: 14px; border-radius: 4px; overflow: hidden; }
+.dash-bar span { min-width: 4px; }
+.dash-legend { list-style: none; margin: 12px 0 0; padding: 0; display: flex; flex-wrap: wrap; gap: 8px 16px; font-size: 14px; color: var(--ink-2); }
+.dash-legend i { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-inline-end: 6px; vertical-align: 0; }
+.dash-legend b { color: var(--ink); font-weight: 600; }
+.dash-legend small { color: var(--muted); }
+.dash-meter { display: inline-block; width: 44px; height: 6px; border-radius: 3px; margin-inline-end: 8px; vertical-align: middle; background: linear-gradient(to left, #27B5C1 var(--v), var(--chip) var(--v)); }
+.dash-table { width: 100%; border-collapse: collapse; font-size: 15px; }
+.dash-table th { text-align: start; font-weight: 500; font-size: 13px; color: var(--muted); padding: 8px 6px; border-bottom: 1px solid var(--line-soft); }
+.dash-table td { padding: 10px 6px; border-bottom: 1px solid var(--line-soft); vertical-align: top; }
+.dash-table td small { display: block; color: var(--muted); font-size: 12.5px; }
+@media (max-width: 760px) {
+  .dash-tiles { grid-template-columns: repeat(2, 1fr); }
+  .dash-tile b { font-size: 24px; }
+  .dash-pair { gap: 14px; }
+  .dash-table thead { display: none; }
+  .dash-table tr { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 12px; padding: 12px 0; border-bottom: 1px solid var(--line-soft); }
+  .dash-table td { border: 0; padding: 0; }
+  .dash-table td:first-child { grid-column: 1 / -1; }
+  .dash-table td[data-l]::before { content: attr(data-l) ": "; color: var(--muted); font-size: 13px; }
+}
+/* حالة المنصة لكل متطوع (مسؤول المنصة) */
+.pl-st { width: auto; min-width: 118px; max-width: 150px; padding: 6px 10px; font-size: 13.5px; border-radius: 10px; }

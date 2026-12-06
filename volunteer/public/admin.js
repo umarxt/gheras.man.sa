@@ -27,8 +27,8 @@
     if (roles.includes("admin")) return ADMIN_TABS.concat(EXTRA_TABS.filter((t) => t[2].includes("admin")).map((t) => [t[0], t[1]]));
     const t = [];
     if (["pm", "deputy", "programs", "exec", "finance"].some((r) => roles.includes(r))) t.push(["projects", roles.includes("pm") || roles.includes("deputy") ? "مشاريعي" : "المشاريع"]);
-    EXTRA_TABS.forEach((x) => { if (x[2].some((r) => roles.includes(r))) t.push([x[0], x[1]]); });
     if (roles.includes("platform")) t.push(["platform", "منصة التطوع"]);
+    EXTRA_TABS.forEach((x) => { if (x[2].some((r) => roles.includes(r))) t.push([x[0], x[1]]); });
     return t;
   }
   let TABS = ADMIN_TABS;
@@ -873,11 +873,23 @@
     if (tab !== "platform") return;
     const list = (PL.programs || []).filter((p) => p.state !== "مؤرشف").sort((a, b) => (a.order || 0) - (b.order || 0));
     const cnt = (id) => (PL.regs || []).filter((r) => r.programId === id).length;
+    const allRegs = PL.regs || [], stc = (st) => allRegs.filter((r) => (r.platformStatus || "") === st).length;
     $("#view").innerHTML = `<div class="wrap step">${hero(ROLE === "uploader" ? "منصة التطوع" : "لوحة الإدارة", "منصة التطوع", lead, list.length)}
+      ${allRegs.length ? `<div class="card"><h2 class="card-title">المتطوعون والمنصة الوطنية</h2><div class="chips">${PL_ST.map(([v, t]) => `<span class="chip">${t}: ${toAr(stc(v))}</span>`).join("")}</div>
+        <div class="pj-actions" style="margin:14px 0 0;align-items:center"><select class="select" id="plAllSt" style="max-width:240px" aria-label="الحالة"><option value="*">كل المعتمدين</option>${PL_ST.map(([v, t]) => `<option value="${esc(v)}" ${v === "" ? "selected" : ""}>${t}</option>`).join("")}</select>
+        <button class="btn btn-ok btn-icon" type="button" id="plAllXl">${ic.down}تنزيل Excel من كل البرامج</button></div></div>` : ""}
       <div class="prog-admin">${list.map((p) => `<button class="pa-card" type="button" data-pl="${esc(p.id)}"><span class="prog-img" aria-hidden="true">${p.image ? `<img src="${esc(p.image)}" alt="">` : tree}</span><span><h4>${esc(p.name)}</h4><span class="chips"><span class="chip">${esc(p.state)}</span><span class="chip">${toAr(cnt(p.id))} متطوع معتمد</span>${(p.platform || {}).mainField ? "" : '<span class="chip warn">بيانات المنصة ناقصة</span>'}${overChip(p)}</span></span></button>`).join("") || '<p class="empty">لا توجد برامج</p>'}</div>
       ${ROLE === "uploader" ? '<div class="row-actions" style="margin-top:22px"><span style="flex:1"></span><button class="btn btn-ghost" type="button" id="plOut">تسجيل الخروج</button></div>' : ""}</div>`;
     $("#view").onclick = (e) => { const b = e.target.closest("[data-pl]"); if (b) platformDetail(b.dataset.pl); };
     if ($("#plOut")) $("#plOut").onclick = logout;
+    if ($("#plAllXl")) $("#plAllXl").onclick = async () => {
+      const f = $("#plAllSt").value, XLSX = await T.loadXlsx();
+      const pick = allRegs.filter((r) => f === "*" || (r.platformStatus || "") === f);
+      if (!pick.length) { K.toast("لا يوجد متطوعون بهذه الحالة"); return; }
+      const head = PLATFORM.map((c) => c[0]).concat(["حالة المنصة", "تاريخ الحالة", "رقم التسجيل"]);
+      const rows = pick.map((r) => { const p = PL.programs.find((x) => x.id === r.programId) || {}; return platformRow(r, p, {}).concat([plStText(r.platformStatus), String(r.platformUpdated || "").slice(0, 10), r.regId]); });
+      saveBook(XLSX, [["المتطوعون", [head].concat(rows)]], `منصة التطوع - ${f === "*" ? "كل المعتمدين" : plStText(f)} ${today()}.xlsx`);
+    };
   }
   function platformDetail(id) {
     $("#view").onclick = null;
@@ -902,23 +914,37 @@
       ${periods.map((x, i) => sec(periods.length > 1 ? `الفترة ${toAr(i + 1)}: ${x.name}` : "الفترة", [["موعد الفترة", period(x)], ["عدد المتطوعين للفترة", x.seats || ""], ["مشرف الفترة", L.supervisor], ["عدد مقاعد قائمة الانتظار", L.waitlist], ["ساعات المتطوع في الفترة", x.hours || ""]])).join("")}
       ${sec("المرفقات والمواد الداعمة", [["رابط الفيديو", L.videoUrl]])}
       <div class="card"><h2 class="card-title">المتطوعون المعتمدون (${toAr(regs.length)})</h2>
-        ${regs.length ? `<div class="reg-list">${regs.map((r, i) => { const x = assign(i), v = r.person || {}; return `<div class="reg-row" style="cursor:default"><span><span class="nm">${esc(v.name)}</span><small><bdi dir="ltr">${esc(v.nationalId)}</bdi> — ${esc(T.nationalityText(v))}</small></span><span class="pg"><bdi dir="ltr">${esc(v.phone || "—")}</bdi></span><span class="dt"><small>${x.name ? esc(x.name) + " — " : ""}${toAr(x.hours || 0)} ساعة</small></span><button class="icon-btn cp-btn" type="button" data-copy="${esc(v.nationalId)}" aria-label="نسخ رقم الهوية">${ic.copy}</button></div>`; }).join("")}</div>
+        ${regs.length ? `<div class="reg-list">${regs.map((r, i) => { const x = assign(i), v = r.person || {}; return `<div class="reg-row" style="cursor:default"><span><span class="nm">${esc(v.name)}</span><small><bdi dir="ltr">${esc(v.nationalId)}</bdi> — ${esc(T.nationalityText(v))}</small></span><span class="pg"><bdi dir="ltr">${esc(v.phone || "—")}</bdi></span><span class="dt"><small>${x.name ? esc(x.name) + " — " : ""}${toAr(x.hours || 0)} ساعة</small></span><select class="select pl-st" data-plst="${esc(r.regId)}" aria-label="حالة المنصة: ${esc(v.name)}">${PL_ST.map(([sv, st]) => `<option value="${esc(sv)}" ${(r.platformStatus || "") === sv ? "selected" : ""}>${st}</option>`).join("")}</select><button class="icon-btn cp-btn" type="button" data-copy="${esc(v.nationalId)}" aria-label="نسخ رقم الهوية">${ic.copy}</button></div>`; }).join("")}</div>
+          <div class="pj-actions" style="margin:14px 0 0;align-items:center"><span class="hint" style="margin:0">حالة الكل:</span><select class="select" id="plBulk" style="max-width:200px" aria-label="حالة الكل">${PL_ST.map(([sv, st]) => `<option value="${esc(sv)}">${st}</option>`).join("")}</select><button class="btn btn-line btn-sm" type="button" id="plBulkGo">تطبيق على الكل</button></div>
           <div class="row-actions" style="margin-top:16px"><button class="btn btn-ok btn-icon" type="button" id="plXl">${ic.down}تنزيل ملف Excel للمتطوعين</button></div>` : '<p class="empty">لا يوجد متطوعون معتمدون في هذا البرنامج بعد</p>'}</div>
       <div class="row-actions"><button class="btn btn-ghost" type="button" id="plBack">رجوع للبرامج</button></div></div>`;
     window.scrollTo(0, 0);
     $("#view").onclick = (e) => { const b = e.target.closest("[data-copy]"); if (b) copyText(b.dataset.copy, "نُسخ"); };
-    $("#plBack").onclick = viewPlatform;
+    const setSt = async (ids, st, el) => {
+      el.disabled = true;
+      try { const r = await call("platformStatus", { regIds: ids, status: st }); PL.regs.forEach((x) => { if (ids.includes(x.regId)) { x.platformStatus = st; x.platformUpdated = r.at; } }); K.toast(`حُدّثت حالة ${toAr(r.updated)}: ${plStText(st)}`); }
+      catch (x) { K.toast(x.message, 4500); }
+      el.disabled = false;
+    };
+    $("#view").onchange = (e) => { const s = e.target.closest("[data-plst]"); if (s) setSt([s.dataset.plst], s.value, s); };
+    if ($("#plBulkGo")) $("#plBulkGo").onclick = async (e) => { const st = $("#plBulk").value; await setSt(regs.map((r) => r.regId), st, e.target); platformDetail(id); };
+    $("#plBack").onclick = () => { $("#view").onchange = null; viewPlatform(); };
     if ($("#plXl")) $("#plXl").onclick = async () => {
       const XLSX = await T.loadXlsx();
-      const head = PLATFORM.map((c) => c[0]).concat(periods.length > 1 ? ["الفترة"] : []);
-      const rows = regs.map((r, i) => {
-        const x = assign(i), v = r.person || {};
-        const val = { nationalId: v.nationalId, name: v.name, gender: v.gender, nationality: T.nationalityText(v), birthDate: v.birthDate, phone: v.phone, email: v.email, city: v.city, district: v.district,
-          qualification: v.qualification, major: v.major, employer: v.employer, jobTitle: v.jobTitle, program: p.name, hours: x.hours || "", startDate: p.startDate, endDate: p.endDate, approvedAt: String(r.approvedAt || "").slice(0, 10), regId: r.regId };
-        return PLATFORM.map(([, k]) => (val[k] == null ? "" : val[k])).concat(periods.length > 1 ? [x.name] : []);
-      });
+      const head = PLATFORM.map((c) => c[0]).concat(periods.length > 1 ? ["الفترة"] : [], ["حالة المنصة"]);
+      const rows = regs.map((r, i) => platformRow(r, p, assign(i)).concat(periods.length > 1 ? [assign(i).name] : [], [plStText(r.platformStatus)]));
       saveBook(XLSX, [["المتطوعون", [head].concat(rows)]], `منصة التطوع - ${p.name} ${today()}.xlsx`);
     };
+  }
+
+  // ——— المنصة الوطنية: الحالة اليدوية لكل متطوع (الجزء الخامس) ———
+  const PL_ST = [["", "لم يُدعَ"], ["دُعي", "دُعي"], ["قبل الدعوة", "قبل الدعوة"], ["أُضيف", "أُضيف"]];
+  const plStText = (v) => (PL_ST.find((x) => x[0] === (v || "")) || PL_ST[0])[1];
+  function platformRow(r, p, x) {
+    const v = r.person || {};
+    const val = { nationalId: v.nationalId, name: v.name, gender: v.gender, nationality: T.nationalityText(v), birthDate: v.birthDate, phone: v.phone, email: v.email, city: v.city, district: v.district,
+      qualification: v.qualification, major: v.major, employer: v.employer, jobTitle: v.jobTitle, program: p.name, hours: (x && x.hours) || p.hours || "", startDate: p.startDate, endDate: p.endDate, approvedAt: String(r.approvedAt || "").slice(0, 10), regId: r.regId };
+    return PLATFORM.map(([, k]) => (val[k] == null ? "" : val[k]));
   }
 
   // ===================== المشرفون =====================
